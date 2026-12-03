@@ -343,6 +343,83 @@
       "type": "INFLECTION",
       "weight": 1,
       "language": "cs"
+    },
+    {
+      "term": "CYCLING_INFRASTRUCTURE",
+      "text": "cyklostezka",
+      "type": "SYNONYM",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "CYCLING_INFRASTRUCTURE",
+      "text": "cyklostezku",
+      "type": "INFLECTION",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "CYCLING_INFRASTRUCTURE",
+      "text": "cyklostezky",
+      "type": "INFLECTION",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "CYCLING_INFRASTRUCTURE",
+      "text": "cyklistická infrastruktura",
+      "type": "SYNONYM",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "CYCLING_INFRASTRUCTURE",
+      "text": "cyklistická doprava",
+      "type": "RELATED",
+      "weight": 0.85,
+      "language": "cs"
+    },
+    {
+      "term": "CYCLING_INFRASTRUCTURE",
+      "text": "cyklistickou dopravu",
+      "type": "INFLECTION",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "PRODUCTION",
+      "text": "vyrábět",
+      "type": "SYNONYM",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "PRODUCTION",
+      "text": "vyrábíme",
+      "type": "INFLECTION",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "PRODUCTION",
+      "text": "výrobu",
+      "type": "INFLECTION",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "PRODUCTION",
+      "text": "výroby",
+      "type": "INFLECTION",
+      "weight": 1,
+      "language": "cs"
+    },
+    {
+      "term": "RECONSTRUCTION",
+      "text": "rekonstrukci",
+      "type": "INFLECTION",
+      "weight": 1,
+      "language": "cs"
     }
   ]
 }

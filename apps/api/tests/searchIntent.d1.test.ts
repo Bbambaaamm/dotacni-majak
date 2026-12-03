@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import type { D1DatabaseLike } from "../src/env";
+import { handleRequest } from "../src/index";
+import type { D1DatabaseLike, Env } from "../src/env";
 import { searchGrants } from "../src/search";
 
 it("requires both the project subject and the action for a compound ontology match", async () => {
@@ -23,10 +24,14 @@ it("requires both the project subject and the action for a compound ontology mat
     ]) await db.prepare(sql).run();
 
     for (const [id, title, summary] of [
-      ["pool", "Obnova plaveckých areálů", "Obnova sportoviště"],
+      ["pool", "Obnova plaveckých areálů", "Obnova koupaliště"],
       ["school", "Modernizace školního vybavení", "Vzdělávání a vybavení"],
       ["mining", "Obnova území po těžbě", ""],
       ["gas", "Obnovitelné zdroje energie – výroba biometanu", ""],
+      ["flood", "Přírodě blízká protipovodňová opatření", ""],
+      ["cycle", "Infrastruktura pro cyklistickou dopravu", ""],
+      ["road", "Silniční doprava a infrastruktura dobíjení nákladních vozidel", "Obec chce postavit stanici"],
+      ["factory", "Modernizovat vybavení továrny", "Výroba stavebních hmot"],
       ["training", "Školení interkulturních dovedností", "Mezi žadatele patří vysoké školy"],
     ]) {
       await db.prepare("INSERT INTO grant_calls VALUES (?, 'pr', ?)").bind(id, id).run();
@@ -52,6 +57,29 @@ it("requires both the project subject and the action for a compound ontology mat
     expect(request.results[0].matchedExcerpt).toBe("Obnovitelné zdroje energie – výroba biometanu");
     expect(request.intent).toBe("Hledám podporu na biometan");
     expect(request.results.map((r) => [r.grantCallId, r.matchKind])).toEqual([["gas", "DIRECT"]]);
+
+    const env: Env = { DB: catalog, ENVIRONMENT: "local", RAW: { head: async () => null }, SEARCH: { describe: async () => ({}) } };
+    for (const [intent, ids] of [
+      ["Obec chce vybudovat protipovodňová opatření", ["flood"]],
+      ["Jsme obec a chceme vybudovat protipovodňová opatření", ["flood"]],
+      ["Naše obec plánuje vybudovat protipovodňová opatření", ["flood"]],
+      ["Firma chce vyrábět biometan", ["gas"]],
+      ["Škola chce vyrábět biometan", ["gas"]],
+      ["Firma chce vyrábět papír", []],
+      ["Obec chce postavit cyklostezku", ["cycle"]],
+      ["cyklistická doprava", ["cycle"]],
+      ["Spolek chce rekonstruovat tenisové kurty", []],
+      ["Obec chce obnovit koupaliště", ["pool"]],
+      ["Škola chce modernizovat vybavení", ["school"]],
+      ["Firma hledá podporu na energetické úspory", []],
+      ["Občan hledá podporu na rekonstrukci bydlení", []],
+    ] as const) {
+      const http = await handleRequest(new Request("https://example.test/search?" + new URLSearchParams({ intent })), env);
+      expect(http.status).toBe(200);
+      const body = await http.json() as { intent: string; results: Array<{ grantCallId: string }> };
+      expect(body.intent).toBe(intent);
+      expect(body.results.map((r) => r.grantCallId), intent).toEqual(ids);
+    }
 
     // A user can still search solely by activity.
     const action = await searchGrants(catalog, "obnova");

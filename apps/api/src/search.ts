@@ -1,8 +1,21 @@
 import type { D1DatabaseLike } from "./env";
 import { expandIntentTerms } from "./ontology";
 
-// Only strip a leading request for funding when it introduces a substantive query.
-const FUNDING_REQUEST = /^(?:hledám(?:e)?|chci|chceme)\s+(?:podporu|dotaci)\s+na\s+/iu;
+// These introductions describe the speaker and the request, rather than the project.
+// A named applicant is removed only when it introduces a finite request verb.
+const APPLICANT = /^(?:(?:jsme|jsem|naše|náš)\s+)?(obec|město|firma|podnik|spolek|škola|občan|organizace)\s+(?:a\s+)?/iu;
+const REQUEST_VERB = /^(?:chce(?:me)?|chci|chtějí|hodlá(?:me)?|plánuje(?:me)?|plánuji|hledá(?:m(?:e)?)?|potřebuje(?:me)?|potřebuji)\s+/iu;
+const FUNDING_FOR = /^(?:získat\s+)?(?:finanční\s+)?(?:podporu|dotaci|dotace|příspěvek|financování)\s+(?:na|pro)\s+/iu;
+const BUILD_PROJECT = /^(?:vybudovat|vybudování|postavit|výstavbu)\s+/iu;
+
+function projectDescription(intent: string) {
+  const applicant = APPLICANT.exec(intent);
+  const predicate = intent.slice(applicant?.[0].length ?? 0);
+  const verb = REQUEST_VERB.exec(predicate);
+  const description = verb ? predicate.slice(verb[0].length) : intent;
+  return { subject: description.replace(FUNDING_FOR, "").replace(BUILD_PROJECT, ""), actor: verb ? applicant?.[1] : undefined };
+}
+
 const TOKEN_RE = /[\p{L}\p{N}]+/gu;
 const ACTIVE_STATUSES = ["OPEN", "PLANNED", "ANNOUNCED"] as const;
 const INSTRUMENT_TYPES = ["GRANT", "LOAN", "GUARANTEE", "EQUITY", "MIXED", "OTHER"] as const;
@@ -206,8 +219,7 @@ function ftsToken(token: string, prefix = true): string {
 }
 
 export function buildDirectFtsQuery(intent: string): string {
-  const subject = intent.replace(FUNDING_REQUEST, "");
-  const tokens = Array.from(subject.matchAll(TOKEN_RE), (match) =>
+  const tokens = Array.from(intent.matchAll(TOKEN_RE), (match) =>
     match[0].toLocaleLowerCase("cs-CZ"),
   );
   return tokens.map((token) => ftsToken(token)).join(" ");
@@ -467,7 +479,8 @@ export async function searchGrants(
     WHERE d.status IN ('OPEN', 'PLANNED', 'ANNOUNCED')
   ) AS count`).first<{ count: number }>();
   const indexState = (countRow?.count ?? 0) > 0 ? "READY" : "EMPTY";
-  const termGroups = expandIntentTerms(intent);
+  const project = projectDescription(intent);
+  const { groups: termGroups, contextualActor } = expandIntentTerms(project.subject, project.actor);
   const expandedTerms = termGroups.flat();
   if (indexState === "EMPTY") {
     return {
@@ -481,7 +494,7 @@ export async function searchGrants(
     };
   }
 
-  const directQuery = buildDirectFtsQuery(intent);
+  const directQuery = buildDirectFtsQuery(contextualActor ? `${contextualActor} ${project.subject}` : project.subject);
   const expandedQuery = termGroups.map((terms) => `(${buildExpandedFtsQuery(terms)})`).join(" AND ");
   const facets = cursor ? null : await queryFacets(db, directQuery, expandedQuery,
     status, deadline, provider, closesFrom, closesBy, instrument, projectBudgetCzk);
