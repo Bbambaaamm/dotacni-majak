@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { RelevanceFeedback } from "../components/RelevanceFeedback";
+import { SourceDocumentList } from "../components/SourceDocumentList";
 import { OfficialSourceLink } from "../components/OfficialSourceLink";
 import { StatusBadge } from "../components/StatusBadge";
 import { OPEN_STATUS_LABEL, OPEN_STATUS_NOTE } from "../lib/capturedStatus";
@@ -379,7 +380,19 @@ export function GrantDetailPage() {
     detail.requirements.length,
     verificationFirst,
   );
-  const offlineVerification = "Ověřte aktuální stav přímo u poskytovatele podle názvu výzvy; přímý odkaz na výzvu zde nemáme doložený.";
+  const sourceHref = verificationFirst ? verificationUrl : primarySource;
+  const sourceLabel = detail.status === "OPEN" && sourceHref && !providerHomepageOnly
+    ? "Ověřit výzvu v oficiálním zdroji ↗" : sourceActionLabel;
+  const sourceAction = sourceHref ? (
+    <a className="button button--primary button-link" href={sourceHref} rel="noreferrer" target="_blank">
+      {sourceLabel}
+    </a>
+  ) : (
+    <>
+      <p role="note">Ověřte aktuální stav přímo u poskytovatele podle názvu výzvy. Přímý odkaz na výzvu zde nemáme doložený.</p>
+      <a className="button button--secondary button-link" href={backToSearchHref}>Hledat další výzvy</a>
+    </>
+  );
 
   return (
     <article className="detail-page">
@@ -424,7 +437,7 @@ export function GrantDetailPage() {
         ) : null}
         <p className="eyebrow">{detail.provider.name}</p>
         <h1 ref={detailHeading} tabIndex={-1}>{detail.title}</h1>
-        {detail.summary ? <p className="results-lead">{detail.summary}</p> : null}
+        <p className="results-lead">{detail.summary || "Účel výzvy není v načtených údajích uveden."}</p>
       </header>
 
       <section className="next-action" aria-labelledby="detail-next">
@@ -433,23 +446,7 @@ export function GrantDetailPage() {
           <h2 id="detail-next">{action.heading}</h2>
           <p>{action.explanation}</p>
         </div>
-        {verificationFirst ? (
-          <div className="detail-action-options">
-            {verificationUrl ? (
-              <a className="button button--primary button-link" href={verificationUrl} rel="noreferrer" target="_blank">
-                Ověřit výzvu v oficiálním zdroji ↗
-              </a>
-            ) : <p role="note">{offlineVerification}</p>}
-            <a className="button button--secondary button-link" href={projectHref}>{action.projectLabel}</a>
-          </div>
-        ) : (
-          <a className="button button--primary button-link"
-            href={action.applicationCandidate ? projectHref : primarySource ?? "/hledat"}
-            rel={!action.applicationCandidate && primarySource ? "noreferrer" : undefined}
-            target={!action.applicationCandidate && primarySource ? "_blank" : undefined}>
-            {action.applicationCandidate ? action.projectLabel : primarySource ? sourceActionLabel : "Hledat další výzvy"}
-          </a>
-        )}
+        {sourceAction}
       </section>
 
       <div className="detail-layout">
@@ -469,6 +466,32 @@ export function GrantDetailPage() {
               <div>
                 <dt>Program</dt>
                 <dd>{detail.programme.name}</dd>
+              </div>
+              <div>
+                <dt>Typy žadatelů podle podmínek</dt>
+                <dd>{detail.applicantTypeEvidence?.length ? (
+                  <ul>{detail.applicantTypeEvidence.map((item) => (
+                    <li key={item.id}>
+                      <q>{item.text}</q>{" · "}{verificationLabel(item.verificationStatus)}{" · "}
+                      <OfficialSourceLink url={item.sourceUrl}>Zdroj podmínky</OfficialSourceLink>
+                    </li>
+                  ))}</ul>
+                ) : "V dostupných podkladech nejsou doloženy."}</dd>
+              </div>
+              <div>
+                <dt>Územní působnost</dt>
+                <dd>{detail.geographyRules?.length ? (
+                  <ul>{detail.geographyRules.map((rule) => (
+                    <li key={rule.id}>
+                      {rule.mode === "EXCLUDE" ? "Vyloučené území" : "Zahrnuté území"}: {rule.name}
+                      {rule.includeDescendants ? " včetně podřízených území" : ""}
+                      {" · "}{rule.appliesTo === "BOTH" ? "místo realizace i sídlo žadatele"
+                        : rule.appliesTo === "PROJECT_LOCATION" ? "místo realizace" : "sídlo žadatele"}
+                      {" · "}{verificationLabel(rule.verificationStatus)}{" · "}
+                      <OfficialSourceLink url={rule.sourceUrl}>Zdroj územní podmínky</OfficialSourceLink>
+                    </li>
+                  ))}</ul>
+                ) : "V dostupných podkladech není doložena."}</dd>
               </div>
               <div>
                 <dt>Stav</dt>
@@ -769,6 +792,8 @@ export function GrantDetailPage() {
             </>
           )}
 
+          <SourceDocumentList evidence={detail.evidence} />
+
           {detail.evidence.length ? (
             <details>
               <summary>Konkrétní evidence ({detail.evidence.length}{detail.evidence.length === 100 ? " zobrazených" : ""})</summary>
@@ -810,36 +835,7 @@ export function GrantDetailPage() {
         matcherVersion="fts-ontology-v1"
       />
 
-      <div className="sticky-action">
-        {verificationFirst ? (
-          <>
-            {verificationUrl ? (
-              <a className="button button--primary button-link" href={verificationUrl} rel="noreferrer" target="_blank">
-                Ověřit výzvu v oficiálním zdroji ↗
-              </a>
-            ) : <p role="note">{offlineVerification}</p>}
-            <a className="button button--secondary button-link" href={projectHref}>{action.projectLabel}</a>
-          </>
-        ) : action.applicationCandidate ? (
-          <a className="button button--primary button-link" href={projectHref}>
-            {action.projectLabel}
-          </a>
-        ) : (
-          <a className="button button--primary button-link" href={primarySource ?? "/hledat"}
-            rel={primarySource ? "noreferrer" : undefined} target={primarySource ? "_blank" : undefined}>
-            {primarySource ? sourceActionLabel : "Hledat další výzvy"}
-          </a>
-        )}
-        {primarySource && action.applicationCandidate && !verificationFirst ? (
-          <a className="button button--secondary button-link"
-            href={primarySource}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {providerHomepageOnly ? sourceActionLabel : "Oficiální zdroj ↗"}
-          </a>
-        ) : null}
-      </div>
+      <div className="sticky-action">{sourceAction}</div>
     </article>
   );
 }

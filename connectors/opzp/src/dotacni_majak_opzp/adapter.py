@@ -154,6 +154,9 @@ def _native_status(
 
 
 def _description_text(soup: BeautifulSoup) -> str:
+    lead = soup.select_one(".call__perex")
+    if lead is not None:
+        return _clean(lead.get_text(" ", strip=True))
     paragraphs: list[str] = []
     for paragraph in soup.find_all("p"):
         text = _clean(paragraph.get_text(" ", strip=True))
@@ -168,7 +171,7 @@ def _description_text(soup: BeautifulSoup) -> str:
 
 def _list_after_heading(soup: BeautifulSoup, label: str) -> list[str]:
     target = label.casefold()
-    for heading in soup.find_all(re.compile(r"^h[1-6]$")):
+    for heading in soup.select("h1, h2, h3, h4, h5, h6, .call__heading"):
         if _clean(heading.get_text(" ", strip=True)).casefold() != target:
             continue
 
@@ -176,7 +179,7 @@ def _list_after_heading(soup: BeautifulSoup, label: str) -> list[str]:
         for element in heading.find_all_next():
             if element is heading:
                 continue
-            if element.name and re.fullmatch(r"h[1-6]", element.name):
+            if (element.name and re.fullmatch(r"h[1-6]", element.name)) or "call__heading" in element.get("class", []):
                 break
             if element.name == "li":
                 value = _clean(element.get_text(" ", strip=True))
@@ -236,7 +239,8 @@ def _extract_artifacts(soup: BeautifulSoup, base_url: str) -> list[RemoteArtifac
         context = parent_text or anchor_text or PurePosixPath(parsed.path).name
         context = context[:220]
         role = _artifact_role(context)
-        title = context or PurePosixPath(parsed.path).name
+        label = anchor.parent.select_one(".dms__title") if anchor.parent else None
+        title = _clean(label.get_text(" ", strip=True)) if label else context
         external_id = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
 
         artifacts.append(
@@ -406,12 +410,15 @@ class OpzpAdapter(SourceAdapter):
         )
 
         soup = BeautifulSoup(response.text, "html.parser")
-        h1 = soup.find("h1")
-        title = (
-            _clean(h1.get_text(" ", strip=True))
-            if h1
-            else (item.title_hint or item.external_id)
-        )
+        heading = soup.find("h1") or soup.select_one(".banner__title")
+        detail_title = _clean(heading.get_text(" ", strip=True)) if heading else None
+        title = detail_title or item.title_hint or item.external_id
+        lead = soup.select_one(".call__perex")
+        if lead is None and heading:
+            sibling = heading.find_next_sibling()
+            if sibling and sibling.name == "p":
+                lead = sibling
+        purpose = _clean(lead.get_text(" ", strip=True)) if lead else None
         page_text = _clean(soup.get_text(" ", strip=True))
 
         status_text = _segment(
@@ -454,6 +461,8 @@ class OpzpAdapter(SourceAdapter):
             native_status=native_status,
             raw_fields={
                 "callNumber": item.metadata.get("call_number"),
+                "detailTitle": detail_title,
+                "purposeText": purpose,
                 "officialStatusText": status_text,
                 "callType": call_type,
                 "submissionText": submission_text,

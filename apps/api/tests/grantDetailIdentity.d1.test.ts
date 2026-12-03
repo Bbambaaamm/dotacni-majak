@@ -20,7 +20,8 @@ async function fixture() {
   const db = await mf.getD1Database("DB");
   const migrations = resolve(import.meta.dirname, "../../../migrations");
   for (const file of ["0001_core_identity.sql", "0002_documents_provenance.sql",
-    "0003_funding_projects_changes.sql", "0014_funding_instrument_type.sql"]) {
+    "0003_funding_projects_changes.sql", "0006_eligibility_rules.sql", "0007_applicant_profiles.sql",
+    "0014_funding_instrument_type.sql", "0023_geography_applicant_rules.sql"]) {
     const sql = readFileSync(resolve(migrations, file), "utf8")
       .replace(/^\s*--[^\n]*$/gm, "").replace(/^PRAGMA foreign_keys = ON;\s*/gm, "").replace(/\r?\n/g, " ");
     for (const part of sql.split(";").map((value) => value.trim()).filter(Boolean)) {
@@ -44,6 +45,33 @@ async function fixture() {
 }
 
 describe("grant detail current-version identity on real D1", () => {
+  it("returns current official applicant quotes and the direction and scope of evidenced geographic rules", async () => {
+    const { db, database } = await fixture();
+    for (const statement of [
+      "INSERT INTO source_registry(id,code,name,base_url,adapter_key,authority,retrieval_mode,refresh_minutes) VALUES ('s','S','Source','https://source.example','test','OFFICIAL','HTML',60)",
+      "INSERT INTO source_documents(id,source_id,document_type,source_url,first_seen_at) VALUES ('doc','s','CALL_DOCUMENT','https://source.example/terms','2026')",
+      "INSERT INTO document_versions(id,source_document_id,sha256,retrieved_at,mime_type,object_key,extraction_status) VALUES ('dv','doc','hash','2026','text/html','raw','EXTRACTED')",
+      "INSERT INTO geographies(id,geography_type,name,country_code) VALUES ('g','REGION','Plzeňský kraj','CZ')",
+    ]) await db.prepare(statement).run();
+    const evidence = db.prepare(`INSERT INTO field_evidence(id,entity_type,entity_id,field_path,document_version_id,evidence_text,verification_status,created_at)
+      VALUES (?,'GRANT_CALL_VERSION',?,?,'dv',?,'AUTO_EXTRACTED','2026')`);
+    await evidence.bind("a", "version-a", "/eligibility/applicant.type", "Školy kromě soukromých škol").run();
+    await evidence.bind("b", "version-b", "/eligibility/applicant.type", "Jiná výzva").run();
+    await evidence.bind("geo", "version-a", "/geographies", "Výluka místa realizace").run();
+    const geography = db.prepare(`INSERT INTO grant_geographies(id,grant_call_version_id,geography_id,mode,applies_to,include_descendants,evidence_id)
+      VALUES (?,'version-a','g',?,?,0,?)`);
+    await geography.bind("exclude", "EXCLUDE", "PROJECT_LOCATION", "geo").run();
+    await geography.bind("cross-version", "INCLUDE", "APPLICANT_SEAT", "b").run();
+    await geography.bind("undocumented", "INCLUDE", "BOTH", null).run();
+    const detail = await getGrantDetail(database, "call-a");
+    expect(detail?.applicantTypeEvidence).toEqual([{ id: "a", text: "Školy kromě soukromých škol", sourceUrl: "https://source.example/terms", verificationStatus: "AUTO_EXTRACTED" }]);
+    expect(detail?.geographyRules).toEqual([{ id: "exclude", name: "Plzeňský kraj", mode: "EXCLUDE", appliesTo: "PROJECT_LOCATION", includeDescendants: false, sourceUrl: "https://source.example/terms", verificationStatus: "AUTO_EXTRACTED" }]);
+    await db.prepare("UPDATE source_registry SET authority='SECONDARY' WHERE id='s'").run();
+    const secondary = await getGrantDetail(database, "call-a");
+    expect(secondary?.applicantTypeEvidence).toEqual([]);
+    expect(secondary?.geographyRules).toEqual([]);
+  });
+
   it("retains submission dates from the version when only a non-application deadline is normalized", async () => {
     const { db, database, env } = await fixture();
     await db.prepare("UPDATE grant_call_versions SET submission_open_at='2027-01-01T08:00:00Z', submission_close_at='2027-02-01T17:00:00Z' WHERE id='version-a'").run();

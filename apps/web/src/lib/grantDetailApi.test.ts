@@ -49,6 +49,20 @@ describe("grant detail API boundary", () => {
     expect((await fetchGrantDetail("grant:one")).availability.funding).toBe("UNKNOWN");
   });
 
+  it("validates optional version-specific applicant and geography evidence from updated servers", async () => {
+    const applicant = { id: "a", text: "Podmínky pro školy", sourceUrl: "https://example.org", verificationStatus: "AUTO_EXTRACTED" };
+    const geo = { id: "g", name: "Kraj", sourceUrl: "https://example.org", verificationStatus: "VERIFIED", mode: "EXCLUDE", appliesTo: "APPLICANT_SEAT", includeDescendants: false };
+    respond({ ...detail, applicantTypeEvidence: [applicant], geographyRules: [geo] });
+    expect((await fetchGrantDetail("grant:one")).geographyRules).toEqual([geo]);
+    for (const fields of [
+      { applicantTypeEvidence: null }, { applicantTypeEvidence: [{ ...applicant, text: "" }] },
+      { geographyRules: [geo, geo] }, { geographyRules: [{ ...geo, mode: "UNKNOWN" }] },
+    ]) {
+      respond({ ...detail, ...fields });
+      await expect(fetchGrantDetail("grant:one")).rejects.toMatchObject({ code: "INVALID_GRANT_DETAIL_RESPONSE" });
+    }
+  });
+
   it("rejects blank decision identity or source names in an otherwise successful detail", async () => {
     const invalid = [
       { ...detail, title: "   " },

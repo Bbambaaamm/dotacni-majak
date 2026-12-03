@@ -6,7 +6,8 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Iterable, Protocol
+from urllib.parse import urlsplit
 
 from dotacni_majak_source_sdk import DiscoveryItem, NativeRecord
 
@@ -40,6 +41,26 @@ class GrantNormalizer(Protocol):
         record: NativeRecord,
         captured_at: datetime,
     ) -> SearchableGrant: ...
+
+
+def source_document_links(record: NativeRecord, allowed_hosts: Iterable[str]) -> tuple[tuple[str, str], ...]:
+    """Document references observed on an official page, without fetching their contents."""
+    hosts = set(allowed_hosts)
+    seen: set[str] = set()
+    links: list[tuple[str, str]] = []
+    for artifact in record.artifacts:
+        url = str(artifact.url)
+        parsed = urlsplit(url)
+        title = (artifact.title or "").strip()
+        if (not title or len(title) > 400 or len(url) > 2048 or url in seen
+                or parsed.scheme != "https" or parsed.hostname not in hosts
+                or parsed.username is not None or parsed.password is not None):
+            continue
+        links.append((title, url))
+        seen.add(url)
+        if len(links) == 30:
+            break
+    return tuple(links)
 
 
 def record_content_hash(record: NativeRecord) -> str:
@@ -237,6 +258,7 @@ class DotaceEuGrantNormalizer:
             submission_close_at=record.raw_fields.get("submissionCloseAt"),
             supported_activities=searchable_context,
             eligible_costs="",
+            applicant_types_text=applicants or None,
             keywords=" ".join(
                 part for part in (call_code, call_type, period, programme_name) if part
             ),

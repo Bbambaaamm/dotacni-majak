@@ -120,7 +120,7 @@ describe("grant detail query", () => {
           }];
         }
         if (mode === "all" && query.includes("FROM grant_requirements")) return [];
-        if (mode === "all" && query.includes("FROM field_evidence")) {
+        if (mode === "all" && query.includes("FROM field_evidence fe")) {
           expect(query).toContain("fe.entity_type = 'GRANT_CALL_VERSION' AND fe.entity_id = ?");
           expect(query).toContain("fe.entity_type = 'GRANT_CALL' AND fe.entity_id = ?");
           expect(values).toEqual(["version:nsa:16-2026:v1", "grant:nsa:16-2026"]);

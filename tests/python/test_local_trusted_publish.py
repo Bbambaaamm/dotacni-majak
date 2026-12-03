@@ -1,9 +1,10 @@
 import asyncio
 import hashlib
 import io
+import json
 import sqlite3
 from argparse import Namespace
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from dataclasses import replace
 import sys
 import tempfile
@@ -83,6 +84,61 @@ class TrustedLocalPublishTest(unittest.TestCase):
             keywords="digitalizace",
             retrieval_mode="JSON",
         )
+
+    def test_download_failure_records_only_attempt_and_keeps_last_publication(self):
+        from dotacni_majak_nsa import NsaAdapter
+        from local_trusted_publish import observe_collection
+
+        descriptor = NsaAdapter.descriptor
+        for _attempt in range(2):
+            with self.assertRaisesRegex(RuntimeError, "403"):
+                with observe_collection(self.persist, descriptor):
+                    raise RuntimeError("listing returned HTTP 403")
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT code,name FROM source_collection_failures").fetchall(),
+                             [(descriptor.code, descriptor.name)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM source_runs").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM source_registry").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM source_health").fetchone()[0], 0)
+
+        grant = self.grant()
+        published = publish_grants_to_local_d1(
+            [grant], raw_dir=self.raw_dir, persist_root=self.persist,
+            adapter_version="test", now=self.at, coverage_scope="PUBLIC_LISTING",
+        )
+        with self.assertRaisesRegex(RuntimeError, "timeout"):
+            with observe_collection(self.persist, descriptor.model_copy(update={"code": grant.source_code})):
+                raise RuntimeError("timeout")
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT id,status FROM source_runs").fetchall(),
+                             [(published.source_run_id, "COMPLETED")])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM grant_search_documents").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM source_health").fetchone()[0], 0)
+
+    def test_document_references_are_version_evidence_from_listing_snapshot(self):
+        grant = self.grant()
+        link = ("Text výzvy", "https://example.invalid/text.pdf")
+        for links in ((link,), (link,), ()):
+            publish_grants_to_local_d1(
+                [replace(grant, document_links=links)], raw_dir=self.raw_dir,
+                persist_root=self.persist, adapter_version="test", now=self.at,
+            )
+            with closing(sqlite3.connect(self.database)) as db:
+                rows = db.execute(
+                    """SELECT fe.evidence_text, sd.source_url FROM field_evidence fe
+                       JOIN document_versions dv ON dv.id = fe.document_version_id
+                       JOIN source_documents sd ON sd.id = dv.source_document_id
+                       JOIN grant_calls c ON c.current_version_id = fe.entity_id
+                       WHERE fe.entity_type = 'GRANT_CALL_VERSION'
+                         AND fe.field_path = '/documents/references'"""
+                ).fetchall()
+                if links:
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual(json.loads(rows[0][0]), [{"title": link[0], "url": link[1]}])
+                    self.assertEqual(rows[0][1], grant.source_url)
+                else:
+                    self.assertEqual(rows, [])
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM document_versions").fetchone()[0], 1)
 
     def test_discovers_only_migrated_d1_database(self):
         found = discover_local_d1_database(self.persist)
@@ -379,6 +435,34 @@ class TrustedLocalPublishTest(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_existing_raw_gains_one_applicant_quote_and_repeat_is_idempotent(self):
+        grant = self.grant()
+        snap = self.store.put(
+            source_code="TEST", source_url=grant.source_url,
+            content=b'{"applicants":"Only public schools"}',
+            mime_type="application/json", retrieved_at=self.at,
+        )
+        grant = replace(grant, content_hash=snap.sha256)
+        enriched = replace(grant, applicant_types_text="Only public schools")
+        events = []
+        for hour, record in enumerate((grant, enriched, enriched)):
+            run = publish_grants_to_local_d1(
+                [record], raw_dir=self.raw_dir, persist_root=self.persist,
+                adapter_version="test-adapter", now=self.at + timedelta(hours=hour),
+            )
+            events.append(run.search_events_delivered)
+        self.assertEqual(events, [1, 1, 0])
+        with sqlite3.connect(self.database) as connection:
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM grant_call_versions").fetchone()[0], 1)
+            rows = connection.execute(
+                """SELECT fe.evidence_text, fe.verification_status, dv.sha256, sd.source_url
+                   FROM field_evidence fe JOIN document_versions dv ON dv.id=fe.document_version_id
+                   JOIN source_documents sd ON sd.id=dv.source_document_id
+                   JOIN grant_calls c ON c.current_version_id=fe.entity_id
+                   WHERE fe.entity_type='GRANT_CALL_VERSION' AND fe.field_path='/eligibility/applicant.type'"""
+            ).fetchall()
+            self.assertEqual(rows, [("Only public schools", "AUTO_EXTRACTED", snap.sha256, grant.source_url)])
+
     def test_source_batch_rolls_back_all_canonical_writes_on_late_failure(self):
         second_snapshot = self.store.put(
             source_code="TEST",
@@ -590,6 +674,7 @@ class TrustedLocalPublishTest(unittest.TestCase):
             [self.grant()], raw_dir=self.raw_dir, persist_root=self.persist,
             adapter_version="test-adapter-1.0", now=self.at,
             discovered_count=3, collection_error_count=2,
+            coverage_scope="PUBLIC_LISTING", coverage_limit=5,
         )
         with sqlite3.connect(self.database) as connection:
             row = connection.execute(
@@ -597,6 +682,11 @@ class TrustedLocalPublishTest(unittest.TestCase):
                 (summary.source_run_id,),
             ).fetchone()
             self.assertEqual(row, ("PARTIAL_FAILED", 3, 2))
+            scope = connection.execute(
+                "SELECT scope,record_limit,records_published FROM source_run_coverage WHERE run_id=?",
+                (summary.source_run_id,),
+            ).fetchone()
+            self.assertEqual(scope, ("PUBLIC_LISTING", 5, 1))
 
     def test_eu_funding_catalogue_fallback_migrates_to_official_framework(self):
         snapshot = self.store.put(

@@ -76,6 +76,23 @@ export interface GrantVersionSummary {
   isCurrent: boolean;
 }
 
+export interface ApplicantTypeEvidence {
+  id: string;
+  text: string;
+  sourceUrl: string;
+  verificationStatus: string;
+}
+
+export interface GrantGeographyRule {
+  id: string;
+  name: string;
+  mode: "INCLUDE" | "EXCLUDE";
+  appliesTo: "PROJECT_LOCATION" | "APPLICANT_SEAT" | "BOTH";
+  includeDescendants: boolean;
+  sourceUrl: string;
+  verificationStatus: string;
+}
+
 export interface GrantDetailResponse {
   grantCallId: string;
   canonicalCode: string | null;
@@ -107,6 +124,8 @@ export interface GrantDetailResponse {
     officialUrl: string | null;
   };
   sources: GrantSourceRef[];
+  applicantTypeEvidence?: ApplicantTypeEvidence[];
+  geographyRules?: GrantGeographyRule[];
   deadlines: GrantDeadlineDetail[];
   fundingScenarios: GrantFundingScenarioDetail[];
   requirements: GrantRequirementDetail[];
@@ -256,7 +275,19 @@ function isGrantDetailResponse(value: unknown, requestedId: string): value is Gr
       requirements: (x) => x === "AVAILABLE" || x === "UNKNOWN",
       evidence: (x) => x === "AVAILABLE" || x === "SOURCE_ONLY",
     }),
-  }) && hasUniqueIds(value.deadlines)
+  }) && (!Object.hasOwn(value, "applicantTypeEvidence") || (
+    isList(value.applicantTypeEvidence, (item) => hasFields(item, {
+      id: isNonblankString, text: isNonblankString, sourceUrl: isNonblankString,
+      verificationStatus: isVerificationStatus,
+    })) && hasUniqueIds(value.applicantTypeEvidence)
+  )) && (!Object.hasOwn(value, "geographyRules") || (
+    isList(value.geographyRules, (item) => hasFields(item, {
+      id: isNonblankString, name: isNonblankString, sourceUrl: isNonblankString,
+      mode: (x) => x === "INCLUDE" || x === "EXCLUDE",
+      appliesTo: (x) => x === "PROJECT_LOCATION" || x === "APPLICANT_SEAT" || x === "BOTH",
+      includeDescendants: (x) => typeof x === "boolean", verificationStatus: isVerificationStatus,
+    })) && hasUniqueIds(value.geographyRules)
+  )) && hasUniqueIds(value.deadlines)
     && hasUniqueIds(value.fundingScenarios)
     && hasUniqueIds(value.requirements)
     && hasUniqueIds(value.evidence)

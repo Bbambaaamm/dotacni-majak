@@ -92,6 +92,23 @@ export interface GrantVersionSummary {
   isCurrent: boolean;
 }
 
+export interface ApplicantTypeEvidence {
+  id: string;
+  text: string;
+  sourceUrl: string;
+  verificationStatus: string;
+}
+
+export interface GrantGeographyRule {
+  id: string;
+  name: string;
+  mode: "INCLUDE" | "EXCLUDE";
+  appliesTo: "PROJECT_LOCATION" | "APPLICANT_SEAT" | "BOTH";
+  includeDescendants: boolean;
+  sourceUrl: string;
+  verificationStatus: string;
+}
+
 export interface GrantDetailResponse {
   grantCallId: string;
   canonicalCode: string | null;
@@ -113,6 +130,8 @@ export interface GrantDetailResponse {
   provider: GrantProviderDetail;
   programme: GrantProgrammeDetail;
   sources: GrantSourceRef[];
+  applicantTypeEvidence: ApplicantTypeEvidence[];
+  geographyRules: GrantGeographyRule[];
   deadlines: GrantDeadlineDetail[];
   fundingScenarios: GrantFundingScenarioDetail[];
   requirements: GrantRequirementDetail[];
@@ -310,6 +329,8 @@ export async function getGrantDetail(
 
   const [
     sourceRows,
+    applicantTypeEvidence,
+    geographyRows,
     deadlineRows,
     fundingRows,
     requirementRows,
@@ -332,6 +353,43 @@ export async function getGrantDetail(
         ORDER BY julianday(sr.last_seen_at) DESC, sr.last_seen_at DESC, s.code ASC
         LIMIT 20
       `,
+      grantCallId,
+    ),
+    allRows<ApplicantTypeEvidence>(
+      db,
+      `SELECT fe.id, fe.evidence_text AS text, sd.source_url AS sourceUrl,
+              fe.verification_status AS verificationStatus
+       FROM field_evidence AS fe
+       JOIN document_versions dv ON dv.id = fe.document_version_id
+       JOIN source_documents sd ON sd.id = dv.source_document_id
+       JOIN source_registry s ON s.id = sd.source_id
+       WHERE fe.entity_type = 'GRANT_CALL_VERSION' AND fe.entity_id = ?
+         AND fe.field_path = '/eligibility/applicant.type'
+         AND trim(fe.evidence_text) <> ''
+         AND (sd.grant_call_id IS NULL OR sd.grant_call_id = ?)
+         AND s.authority IN ('OFFICIAL','OFFICIAL_OPEN_DATA')
+       ORDER BY fe.id`,
+      base.version_id,
+      grantCallId,
+    ),
+    allRows<Omit<GrantGeographyRule, "includeDescendants"> & { includeDescendants: number }>(
+      db,
+      `SELECT gg.id, g.name, gg.mode, gg.applies_to AS appliesTo,
+              gg.include_descendants AS includeDescendants, sd.source_url AS sourceUrl,
+              fe.verification_status AS verificationStatus
+       FROM grant_geographies gg
+       JOIN geographies g ON g.id = gg.geography_id
+       JOIN field_evidence fe ON fe.id = gg.evidence_id
+       JOIN document_versions dv ON dv.id = fe.document_version_id
+       JOIN source_documents sd ON sd.id = dv.source_document_id
+       JOIN source_registry s ON s.id = sd.source_id
+       WHERE gg.grant_call_version_id = ?
+         AND ((fe.entity_type = 'GRANT_CALL_VERSION' AND fe.entity_id = gg.grant_call_version_id)
+           OR (fe.entity_type = 'GRANT_GEOGRAPHY' AND fe.entity_id = gg.id))
+         AND (sd.grant_call_id IS NULL OR sd.grant_call_id = ?)
+         AND s.authority IN ('OFFICIAL','OFFICIAL_OPEN_DATA')
+       ORDER BY g.name, gg.id`,
+      base.version_id,
       grantCallId,
     ),
     allRows<DeadlineRow>(
@@ -396,7 +454,7 @@ export async function getGrantDetail(
         JOIN source_documents sd
           ON sd.id = dv.source_document_id
         WHERE (fe.entity_type = 'GRANT_CALL_VERSION' AND fe.entity_id = ?)
-           OR (fe.entity_type = 'GRANT_CALL' AND fe.entity_id = ?)
+           OR (fe.entity_type = 'GRANT_CALL' AND fe.entity_id = ? AND fe.field_path <> '/documents/references')
         ORDER BY fe.created_at DESC, fe.id ASC
         LIMIT 100
       `,
@@ -509,6 +567,8 @@ export async function getGrantDetail(
       lastSeenAt: row.last_seen_at,
       presenceState: row.presence_state,
     })),
+    applicantTypeEvidence,
+    geographyRules: geographyRows.map((row) => ({ ...row, includeDescendants: row.includeDescendants === 1 })),
     deadlines,
     fundingScenarios: fundingRows.map((row) => ({
       id: row.id,

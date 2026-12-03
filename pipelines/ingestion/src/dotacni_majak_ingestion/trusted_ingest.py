@@ -176,6 +176,29 @@ class TrustedGrantIngestor:
                     "extractor_version": "trusted-ingest-v1",
                 }
             )
+        if grant.document_links:
+            evidence.append({
+                "field_path": "/documents/references",
+                "document_version_id": document.document_version_id,
+                "verification_status": "AUTO_EXTRACTED",
+                "evidence_text": json.dumps(
+                    [{"title": title, "url": url} for title, url in grant.document_links],
+                    ensure_ascii=False,
+                ),
+                "extraction_method": "SOURCE_RECORD_SNAPSHOT",
+                "extractor_version": "trusted-ingest-v1",
+            })
+        if grant.applicant_types_text:
+            evidence.append(
+                {
+                    "field_path": "/eligibility/applicant.type",
+                    "document_version_id": document.document_version_id,
+                    "verification_status": "AUTO_EXTRACTED",
+                    "evidence_text": grant.applicant_types_text,
+                    "extraction_method": "SOURCE_RECORD_SNAPSHOT",
+                    "extractor_version": "trusted-ingest-v1",
+                }
+            )
         if grant.submission_close_at:
             evidence.append(
                 {
