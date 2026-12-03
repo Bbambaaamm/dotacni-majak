@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 from uuid import uuid4
 
 from dotacni_majak_ingestion.local_publish import SearchableGrant
@@ -14,6 +15,10 @@ from dotacni_majak_ingestion.snapshot import LocalRawSnapshotStore
 from dotacni_majak_ingestion.source_records import SourceRecordChange
 from dotacni_majak_ingestion.sqlite_outbox import SqliteOutboxRepository
 from dotacni_majak_ingestion.trusted_ingest import TrustedGrantIngestor
+
+
+if TYPE_CHECKING:
+    from dotacni_majak_source_sdk import SourceDescriptor
 
 
 _REQUIRED_TABLES = {
@@ -104,6 +109,29 @@ def discover_local_d1_database(persist_root: str | Path) -> Path:
             + listing
         )
     return matches[0]
+
+
+@contextmanager
+def observe_collection(persist_root: str | Path, descriptor: SourceDescriptor):
+    """Record a pre-publication exception, without touching last-known-good rows."""
+    try:
+        yield
+    except Exception as error:
+        try:
+            if descriptor.authority.value in {"OFFICIAL", "OFFICIAL_OPEN_DATA"}:
+                path = discover_local_d1_database(persist_root)
+                with closing(sqlite3.connect(path, timeout=30)) as db, db:
+                    db.execute(
+                        """INSERT INTO source_collection_failures(code, name, base_url, observed_at)
+                           VALUES (?, ?, ?, ?) ON CONFLICT(code) DO UPDATE SET
+                             name=excluded.name, base_url=excluded.base_url, observed_at=excluded.observed_at
+                           WHERE excluded.observed_at >= source_collection_failures.observed_at""",
+                        (descriptor.code, descriptor.name, str(descriptor.base_url),
+                         datetime.now(timezone.utc).isoformat()),
+                    )
+        except (OSError, sqlite3.Error, RuntimeError) as evidence_error:
+            error.add_note(f"Coverage observation unavailable: {evidence_error}")
+        raise
 
 
 def _assert_single_source(rows: list[SearchableGrant]) -> SearchableGrant:
@@ -231,6 +259,8 @@ def publish_grants_to_local_d1(
     now: datetime | None = None,
     discovered_count: int | None = None,
     collection_error_count: int = 0,
+    coverage_scope: str | None = None,
+    coverage_limit: int | None = None,
 ) -> TrustedLocalPublishSummary:
     rows = list(grants)
     if not rows:
@@ -240,6 +270,8 @@ def publish_grants_to_local_d1(
         and discovered_count < len(rows) + collection_error_count
     ):
         raise ValueError("invalid source collection counts")
+    if coverage_limit is not None and (coverage_scope is None or coverage_limit < len(rows)):
+        raise ValueError("coverage limit must belong to a scope and cover all published rows")
     source = _assert_single_source(rows)
 
     current = now or datetime.now(timezone.utc)
@@ -336,6 +368,13 @@ def publish_grants_to_local_d1(
                         commit=False,
                     )
                     delivered += 1
+
+        if coverage_scope is not None:
+            connection.execute(
+                """INSERT INTO source_run_coverage(run_id, scope, record_limit, records_published)
+                   VALUES (?, ?, ?, ?)""",
+                (source_run_id, coverage_scope, coverage_limit, len(rows)),
+            )
 
         connection.execute(
             """UPDATE source_runs

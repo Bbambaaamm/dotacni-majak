@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "pipelines" / "ingestion" / "src"))
 from dotacni_majak_eu_funding import EuFundingTendersAdapter
 from dotacni_majak_ingestion.collection import collect_searchable_grants
 from dotacni_majak_ingestion.normalization import EuFundingGrantNormalizer
-from local_trusted_publish import publish_grants_to_local_d1
+from local_trusted_publish import observe_collection, publish_grants_to_local_d1
 
 
 _NORMALIZER = EuFundingGrantNormalizer()
@@ -33,7 +33,8 @@ async def collect(*, limit: int | None, raw_dir: Path):
 
 async def async_main(args: argparse.Namespace) -> None:
     raw_dir = Path(args.raw_dir).resolve()
-    grants, failures, pages, discovered = await collect(limit=args.limit, raw_dir=raw_dir)
+    with observe_collection(args.db_root, EuFundingTendersAdapter.descriptor):
+        grants, failures, pages, discovered = await collect(limit=args.limit, raw_dir=raw_dir)
     summary = publish_grants_to_local_d1(
         grants,
         raw_dir=raw_dir,
@@ -42,6 +43,8 @@ async def async_main(args: argparse.Namespace) -> None:
         now=datetime.now(timezone.utc),
         discovered_count=discovered,
         collection_error_count=len(failures),
+        coverage_scope="SOURCE_QUERY",
+        coverage_limit=args.limit,
     )
 
     print(f"DB={summary.database_path}")
