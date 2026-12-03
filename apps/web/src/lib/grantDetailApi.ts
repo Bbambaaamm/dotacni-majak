@@ -76,6 +76,11 @@ export interface GrantVersionSummary {
   isCurrent: boolean;
 }
 
+export interface DocumentReferenceEvidence {
+  evidenceText: string;
+  sourceUrl: string;
+}
+
 export interface ApplicantTypeEvidence {
   id: string;
   text: string;
@@ -124,6 +129,7 @@ export interface GrantDetailResponse {
     officialUrl: string | null;
   };
   sources: GrantSourceRef[];
+  documentReferenceEvidence?: DocumentReferenceEvidence[];
   applicantTypeEvidence?: ApplicantTypeEvidence[];
   geographyRules?: GrantGeographyRule[];
   deadlines: GrantDeadlineDetail[];
@@ -275,7 +281,13 @@ function isGrantDetailResponse(value: unknown, requestedId: string): value is Gr
       requirements: (x) => x === "AVAILABLE" || x === "UNKNOWN",
       evidence: (x) => x === "AVAILABLE" || x === "SOURCE_ONLY",
     }),
-  }) && (!Object.hasOwn(value, "applicantTypeEvidence") || (
+  }) && (!Object.hasOwn(value, "documentReferenceEvidence") || (
+    Array.isArray(value.documentReferenceEvidence) && value.documentReferenceEvidence.length <= 5 &&
+    isList(value.documentReferenceEvidence, (row) => hasFields(row, {
+      evidenceText: (x) => typeof x === "string" && x.length > 0 && x.length <= 200000,
+      sourceUrl: isNonblankString,
+    }))
+  )) && (!Object.hasOwn(value, "applicantTypeEvidence") || (
     isList(value.applicantTypeEvidence, (item) => hasFields(item, {
       id: isNonblankString, text: isNonblankString, sourceUrl: isNonblankString,
       verificationStatus: isVerificationStatus,

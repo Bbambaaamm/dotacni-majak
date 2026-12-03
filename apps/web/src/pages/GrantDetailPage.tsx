@@ -792,7 +792,7 @@ export function GrantDetailPage() {
             </>
           )}
 
-          <SourceDocumentList evidence={detail.evidence} />
+          <SourceDocumentList evidence={detail.documentReferenceEvidence ?? []} />
 
           {detail.evidence.length ? (
             <details>

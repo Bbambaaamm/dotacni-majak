@@ -60,3 +60,5 @@ Detail API vrací v `applicantTypeEvidence` znění podmínek žadatele z ofici�
 ## Odkazy na dokumenty výzvy
 
 Konektor může k zachycené verzi výzvy připojit názvy a HTTPS odkazy příloh uvedených na oficiální stránce. Pole `/documents/references` má za doklad zachycenou zdrojovou stránku. Záznam obsahuje nejvýše 30 pojmenovaných odkazů na povolené domény konektoru. Stažení a verze samotného souboru se evidují zvlášť, pokud k nim skutečně došlo. U starší verze bez odkazů může uživatel přejít na původní stránku výzvy.
+
+Detail načítá seznamy příloh v samostatném poli `documentReferenceEvidence`. Zahrnuje až pět posledních seznamů u aktuální verze z oficiálního zdroje, nezávisle na limitu obecných dokladů. U zdrojové stránky bez přímo přiřazené výzvy musí sedět identita zdroje, adresa záznamu stejné výzvy a otisk RAW aktuální verze. Pokud starší API pole nevrátí, web ponechá ověření dokumentů na oficiální stránce.

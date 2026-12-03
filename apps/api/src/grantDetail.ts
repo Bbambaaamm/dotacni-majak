@@ -92,6 +92,11 @@ export interface GrantVersionSummary {
   isCurrent: boolean;
 }
 
+export interface DocumentReferenceEvidence {
+  evidenceText: string;
+  sourceUrl: string;
+}
+
 export interface ApplicantTypeEvidence {
   id: string;
   text: string;
@@ -130,6 +135,7 @@ export interface GrantDetailResponse {
   provider: GrantProviderDetail;
   programme: GrantProgrammeDetail;
   sources: GrantSourceRef[];
+  documentReferenceEvidence: DocumentReferenceEvidence[];
   applicantTypeEvidence: ApplicantTypeEvidence[];
   geographyRules: GrantGeographyRule[];
   deadlines: GrantDeadlineDetail[];
@@ -330,6 +336,7 @@ export async function getGrantDetail(
   const [
     sourceRows,
     applicantTypeEvidence,
+    documentReferenceEvidence,
     geographyRows,
     deadlineRows,
     fundingRows,
@@ -369,6 +376,29 @@ export async function getGrantDetail(
          AND (sd.grant_call_id IS NULL OR sd.grant_call_id = ?)
          AND s.authority IN ('OFFICIAL','OFFICIAL_OPEN_DATA')
        ORDER BY fe.id`,
+      base.version_id,
+      grantCallId,
+    ),
+    allRows<DocumentReferenceEvidence>(
+      db,
+      `SELECT manifest.evidence_text AS evidenceText, sd.source_url AS sourceUrl
+       FROM field_evidence AS manifest
+       JOIN document_versions dv ON dv.id = manifest.document_version_id
+       JOIN source_documents sd ON sd.id = dv.source_document_id
+       JOIN source_registry s ON s.id = sd.source_id
+       JOIN grant_call_versions v ON v.id = manifest.entity_id
+       WHERE manifest.entity_type = 'GRANT_CALL_VERSION' AND v.id = ? AND v.grant_call_id = ?
+         AND manifest.field_path = '/documents/references'
+         AND length(manifest.evidence_text) BETWEEN 1 AND 100000
+         AND s.authority IN ('OFFICIAL','OFFICIAL_OPEN_DATA')
+         AND (sd.grant_call_id = v.grant_call_id OR (
+           sd.grant_call_id IS NULL AND dv.sha256 = v.content_hash AND EXISTS (
+             SELECT 1 FROM source_records AS owner
+             WHERE owner.grant_call_id = v.grant_call_id AND owner.source_id = sd.source_id
+               AND owner.record_type = 'GRANT_CALL' AND owner.canonical_url = sd.source_url
+           )
+         ))
+       ORDER BY manifest.created_at DESC, manifest.id LIMIT 5`,
       base.version_id,
       grantCallId,
     ),
@@ -568,6 +598,7 @@ export async function getGrantDetail(
       presenceState: row.presence_state,
     })),
     applicantTypeEvidence,
+    documentReferenceEvidence,
     geographyRules: geographyRows.map((row) => ({ ...row, includeDescendants: row.includeDescendants === 1 })),
     deadlines,
     fundingScenarios: fundingRows.map((row) => ({

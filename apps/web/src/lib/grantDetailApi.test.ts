@@ -49,6 +49,18 @@ describe("grant detail API boundary", () => {
     expect((await fetchGrantDetail("grant:one")).availability.funding).toBe("UNKNOWN");
   });
 
+  it("accepts only a bounded dedicated set of document references from updated servers", async () => {
+    const reference = { evidenceText: "[]", sourceUrl: "https://example.org/call" };
+    respond({ ...detail, documentReferenceEvidence: [reference] });
+    expect((await fetchGrantDetail("grant:one")).documentReferenceEvidence).toEqual([reference]);
+    for (const invalid of [null, Array(6).fill(reference), [{ ...reference, sourceUrl: "" }]]) {
+      respond({ ...detail, documentReferenceEvidence: invalid });
+      await expect(fetchGrantDetail("grant:one")).rejects.toMatchObject({code: "INVALID_GRANT_DETAIL_RESPONSE"});
+    }
+    respond(detail);
+    expect((await fetchGrantDetail("grant:one")).documentReferenceEvidence).toBeUndefined();
+  });
+
   it("validates optional version-specific applicant and geography evidence from updated servers", async () => {
     const applicant = { id: "a", text: "Podmínky pro školy", sourceUrl: "https://example.org", verificationStatus: "AUTO_EXTRACTED" };
     const geo = { id: "g", name: "Kraj", sourceUrl: "https://example.org", verificationStatus: "VERIFIED", mode: "EXCLUDE", appliesTo: "APPLICANT_SEAT", includeDescendants: false };

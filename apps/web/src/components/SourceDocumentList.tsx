@@ -1,10 +1,9 @@
-import type { GrantEvidenceDetail } from "../lib/grantDetailApi";
+import type { DocumentReferenceEvidence } from "../lib/grantDetailApi";
 import { safeOfficialUrl } from "../lib/safeOfficialUrl";
 
-export function sourceDocumentLinks(evidence: readonly GrantEvidenceDetail[]) {
+export function sourceDocumentLinks(evidence: readonly DocumentReferenceEvidence[]) {
   const links = new Map<string, string>();
   for (const row of evidence) {
-    if (row.fieldPath !== "/documents/references" || !row.evidenceText) continue;
     let items: unknown;
     try {
       items = JSON.parse(row.evidenceText);
@@ -22,13 +21,13 @@ export function sourceDocumentLinks(evidence: readonly GrantEvidenceDetail[]) {
   return links;
 }
 
-export function SourceDocumentList({ evidence }: { evidence: readonly GrantEvidenceDetail[] }) {
+export function SourceDocumentList({ evidence }: { evidence: readonly DocumentReferenceEvidence[] }) {
   const links = sourceDocumentLinks(evidence);
   return (
     <section aria-labelledby="grant-documents-title">
       <h3 id="grant-documents-title">Dokumenty k výzvě</h3>
       {links.size ? <>
-        <p>Tyto dokumenty odkazuje zachycená stránka výzvy. Aktuální znění a úplný seznam ověřte u poskytovatele.</p>
+        <p>Tyto dokumenty odkazuje zachycená stránka výzvy. Zobrazujeme nejvýše 30 odkazů z pěti posledních doložených seznamů této verze. Úplný aktuální seznam ověřte u poskytovatele.</p>
         <ul>{Array.from(links, ([href, title]) =>
           <li key={href}><a href={href} target="_blank" rel="noreferrer">{title}</a></li>
         )}</ul>

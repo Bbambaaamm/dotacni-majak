@@ -72,6 +72,42 @@ describe("grant detail current-version identity on real D1", () => {
     expect(secondary?.geographyRules).toEqual([]);
   });
 
+  it("isolates official current-version document references from the 100 recent generic evidence rows", async () => {
+    const { db, database } = await fixture();
+    for (const statement of [
+      "INSERT INTO source_registry(id,code,name,base_url,adapter_key,authority,retrieval_mode,refresh_minutes) VALUES ('s','S','Source','https://source.example','test','OFFICIAL','HTML',60)",
+      "UPDATE grant_call_versions SET content_hash='current-body' WHERE id='version-a'",
+      "INSERT INTO source_records(id,source_id,external_id,canonical_url,record_type,grant_call_id,first_seen_at,last_seen_at) VALUES ('r','s','r','https://source.example/call-a','GRANT_CALL','call-a','2026','2026')",
+    ]) await db.prepare(statement).run();
+    const document = db.prepare("INSERT INTO source_documents(id,source_id,grant_call_id,document_type,source_url,first_seen_at) VALUES (?,'s',?,'OTHER',?,'2026')");
+    const version = db.prepare("INSERT INTO document_versions(id,source_document_id,sha256,retrieved_at,mime_type,object_key,extraction_status) VALUES (?,?,?,'2026','text/html',?,'EXTRACTED')");
+    const manifest = db.prepare("INSERT INTO field_evidence(id,entity_type,entity_id,field_path,document_version_id,evidence_text,verification_status,created_at) VALUES (?,'GRANT_CALL_VERSION',?,'/documents/references',?,?,'AUTO_EXTRACTED','2026-01-01')");
+    for (const [id, owner, path, digest, entity] of [
+      ["own", null, "call-a", "current-body", "version-a"],
+      ["foreign", "call-b", "call-b", "current-body", "version-a"],
+      ["unbound", null, "unknown", "current-body", "version-a"],
+      ["stale", null, "call-a", "old-body", "version-a"],
+      ["other-version", "call-a", "old-version", "current-body", "version-b"],
+    ]) {
+      await document.bind(id, owner, "https://source.example/" + path).run();
+      await version.bind("dv-" + id, id, digest, "raw/" + id).run();
+      await manifest.bind("fe-" + id, entity, "dv-" + id, JSON.stringify([{title:id, url:"https://source.example/" + id + ".pdf"}])).run();
+    }
+    await db.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<105)
+      INSERT INTO field_evidence(id,entity_type,entity_id,field_path,document_version_id,evidence_text,verification_status,created_at)
+      SELECT 'other-'||n,'GRANT_CALL_VERSION','version-a','/summary','dv-own','notes','AUTO_EXTRACTED','2026-02-01' FROM seq`).run();
+
+    const detail = await getGrantDetail(database, "call-a");
+    expect(detail.evidence).toHaveLength(100);
+    expect(detail.evidence.every(row => row.fieldPath === "/summary")).toBe(true);
+    expect(detail.documentReferenceEvidence).toEqual([{
+      evidenceText: JSON.stringify([{title:"own", url:"https://source.example/own.pdf"}]),
+      sourceUrl: "https://source.example/call-a",
+    }]);
+    await db.prepare("UPDATE source_registry SET authority='SECONDARY' WHERE id='s'").run();
+    expect((await getGrantDetail(database, "call-a")).documentReferenceEvidence).toEqual([]);
+  });
+
   it("retains submission dates from the version when only a non-application deadline is normalized", async () => {
     const { db, database, env } = await fixture();
     await db.prepare("UPDATE grant_call_versions SET submission_open_at='2027-01-01T08:00:00Z', submission_close_at='2027-02-01T17:00:00Z' WHERE id='version-a'").run();
