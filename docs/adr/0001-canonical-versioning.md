@@ -18,7 +18,7 @@ Publikátor zachovává veřejné ID výzvy. Identitu zveřejněné verze tvoř�
 
 `grant_version_publications` uchovává normalizační vstup každé nové verze, důvod publikace, ID předchozí aktivní verze a dostupné ID zdrojového běhu. Vytvoření verze, zápis dokladů, přesun ukazatele na aktuální verzi a požadavek na obnovu vyhledávání chrání jedna transakce. Po opakování stejného běhu zůstane stejná verze. Návrat zdroje k již zpracované verzi ji může znovu aktivovat. Událost v outboxu zaznamená předchozí a obnovenou verzi.
 
-Migrace 0033 zachovává existující ID a všechny historické vazby. U starších dat uloží předchozí normalizační vstup, jen když lze publikovanou verzi spárovat s odpovídajícím záznamem stagingu, hodnotami a doklady. Při chybějícím průkazu se stará verze ponechá a další normalizace získá vlastní ID. Historii, kterou starý publikátor již přepsal před migrací, nelze zpětně spolehlivě sestavit.
+Migrace 0033 zachovává existující ID, historické vazby a již publikovanou vyhledávací projekci. Původní normalizační vstup zůstává u těchto verzí neznámý (`LEGACY_UNKNOWN`), protože i záznam stagingu označený jako publikovaný mohl obsahovat další rozpracovanou změnu. První doložená normalizace po migraci dostane vlastní ID. Od této chvíle se shodná normalizace použije opakovaně. Do té doby lze ponechat odpovídající existující index. Chybějící či nekonzistentní index se obnoví až z doložených vstupů. Historii přepsanou před migrací nelze zpětně spolehlivě sestavit.
 
 Historické hodnoty a původ opravy konkrétní výzvy lze přečíst tímto dotazem.
 

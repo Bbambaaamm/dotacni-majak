@@ -413,20 +413,13 @@ class SqliteCanonicalPublisher:
                                          sort_keys=True, separators=(",", ":"), allow_nan=False)
             normalization_key = hashlib.sha256(normalized_json.encode("utf-8")).hexdigest()
             prior_raw = self.connection.execute(
-                """SELECT v.id, v.version_number, v.normalization_key,
-                          CASE WHEN v.normalization_key='legacy' THEN a.normalized_payload_json END
-                   FROM grant_call_versions v LEFT JOIN grant_version_publications a ON a.version_id=v.id
-                   WHERE v.grant_call_id=? AND v.content_hash=?
-                   ORDER BY (v.normalization_key=?) DESC, (v.normalization_key='legacy') DESC,
-                            v.version_number DESC LIMIT 1""",
+                """SELECT id, version_number, normalization_key
+                   FROM grant_call_versions
+                   WHERE grant_call_id=? AND content_hash=?
+                   ORDER BY (normalization_key=?) DESC, version_number DESC LIMIT 1""",
                 (grant_call_id, candidate.content_hash, normalization_key),
             ).fetchone()
-            reused = prior_raw is not None and (
-                prior_raw[2] == normalization_key
-                or (prior_raw[2] == "legacy" and prior_raw[3] is not None
-                    and json.loads(prior_raw[3]) == normalized_input)
-            )
-            created_version = not reused
+            created_version = prior_raw is None or prior_raw[2] != normalization_key
             if created_version:
                 if prior_raw is not None:
                     version_id = _stable_id("gcv_", grant_call_id, candidate.content_hash, normalization_key)

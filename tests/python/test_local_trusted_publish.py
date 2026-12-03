@@ -22,6 +22,8 @@ from dotacni_majak_ingestion.canonical_publisher import CanonicalPublicationErro
 from dotacni_majak_ingestion.field_evidence import FieldEvidenceRecord, FieldEvidenceRepository
 from dotacni_majak_ingestion.local_publish import SearchableGrant
 from dotacni_majak_ingestion.snapshot import LocalRawSnapshotStore
+from dotacni_majak_ingestion.search_projection import SqliteSearchProjection
+from dotacni_majak_ingestion.staging import SqliteCanonicalStagingRepository, StagingProvenanceStatus
 from local_trusted_publish import (
     discover_local_d1_database,
     publish_grants_to_local_d1,
@@ -457,14 +459,9 @@ class TrustedLocalPublishTest(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_migrated_staging_reuses_legacy_id_then_keeps_it_immutable_on_correction(self):
-        grant = self.grant()
-        publish_grants_to_local_d1([grant], raw_dir=self.raw_dir, persist_root=self.persist,
-                                   adapter_version="fixture", now=self.at)
-        # Reconstruct the genuine pre-0033 schema and its previously published rows.
-        old_root = self.root / "pre0033"
-        old_root.mkdir()
-        old_file = old_root / "state.sqlite"
+    def _create_pre0033_copy(self, destination):
+        destination.mkdir()
+        old_file = destination / "state.sqlite"
         with closing(sqlite3.connect(old_file)) as db:
             for migration in sorted((ROOT / "migrations").glob("*.sql")):
                 if migration.name.startswith("0033_"):
@@ -479,22 +476,71 @@ class TrustedLocalPublishTest(unittest.TestCase):
                 columns = ",".join(row[1] for row in db.execute(f"PRAGMA main.table_info({table})"))
                 db.execute(f"INSERT INTO main.{table}({columns}) SELECT {columns} FROM existing.{table}")
             db.commit()
+        return old_file
+
+    def test_migration_retains_old_version_and_refresh_creates_one_proven_revision(self):
+        grant = self.grant()
+        common = dict(raw_dir=self.raw_dir, adapter_version="fixture", now=self.at)
+        publish_grants_to_local_d1([grant], persist_root=self.persist, **common)
+        old_root = self.root / "pre0033"
+        old_file = self._create_pre0033_copy(old_root)
+        with closing(sqlite3.connect(old_file)) as db:
             original = db.execute("SELECT id FROM grant_call_versions").fetchone()[0]
             db.executescript((ROOT / "migrations/0033_immutable_normalizations.sql").read_text())
-            self.assertEqual(db.execute("SELECT reason FROM grant_version_publications").fetchone()[0], "LEGACY_STAGING")
-        repeat = publish_grants_to_local_d1([grant], raw_dir=self.raw_dir, persist_root=old_root,
-                                            adapter_version="fixture", now=self.at)
-        self.assertEqual(repeat.search_events_delivered, 0)
-        changed = replace(grant, submission_close_at="2027-01-01")
-        publish_grants_to_local_d1([changed], raw_dir=self.raw_dir, persist_root=old_root,
-                                   adapter_version="fixture", now=self.at + timedelta(hours=1))
+            self.assertEqual(db.execute("SELECT reason, normalized_payload_json FROM grant_version_publications").fetchall(),
+                             [("LEGACY_UNKNOWN", None)])
+        for expected in [1, 0]:
+            result = publish_grants_to_local_d1([grant], persist_root=old_root, **common)
+            self.assertEqual(result.search_events_delivered, expected)
         with closing(sqlite3.connect(old_file)) as db:
-            self.assertEqual(db.execute("SELECT submission_close_at FROM grant_call_versions WHERE id=?", (original,)).fetchone()[0],
-                             grant.submission_close_at)
             current = db.execute("SELECT current_version_id FROM grant_calls").fetchone()[0]
             self.assertNotEqual(current, original)
-            self.assertEqual(db.execute("SELECT submission_close_at FROM grant_search_documents WHERE grant_call_version_id=?", (current,)).fetchone()[0],
-                             changed.submission_close_at)
+            self.assertEqual(db.execute("SELECT id FROM grant_call_versions ORDER BY version_number").fetchall(),
+                             [(original,), (current,)])
+            self.assertEqual(db.execute("SELECT grant_call_version_id FROM grant_search_documents").fetchall(),
+                             [(current,)])
+            self.assertEqual(db.execute("SELECT previous_version_id FROM grant_version_publications WHERE version_id=?", (current,)).fetchone()[0],
+                             original)
+
+    def test_migration_never_publishes_restaged_inputs_or_rebuilds_an_unknown_projection(self):
+        grant = self.grant()
+        publish_grants_to_local_d1([grant], raw_dir=self.raw_dir, adapter_version="fixture",
+                                   persist_root=self.persist, now=self.at)
+        variants = ("supported_activities", "eligible_costs", "keywords", "empty_evidence",
+                    "extraction_method", "extractor_version", "confidence_ppm", "wrong_programme")
+        for field in variants:
+            with self.subTest(field=field):
+                old_file = self._create_pre0033_copy(self.root / field)
+                with closing(sqlite3.connect(old_file)) as db:
+                    before = db.execute("SELECT * FROM grant_search_documents").fetchall()
+                    citations = db.execute("SELECT * FROM field_evidence ORDER BY id").fetchall()
+                    payload = json.loads(db.execute("SELECT payload_json FROM canonical_staging_items").fetchone()[0])
+                    if field == "empty_evidence":
+                        payload["evidence"] = []
+                    elif field in ("extraction_method", "extractor_version", "confidence_ppm"):
+                        payload["evidence"][0][field] = 123 if field == "confidence_ppm" else "unpublished"
+                    elif field == "wrong_programme":
+                        payload["programme_id"] = "unpublished"
+                    else:
+                        payload[field] = "unpublished"
+                    staged = SqliteCanonicalStagingRepository(db).stage(
+                        source_code=grant.source_code, external_id=grant.source_external_id,
+                        entity_type="GRANT_CALL", canonical_identity=grant.grant_call_id,
+                        payload=payload, content_hash=grant.content_hash,
+                        provenance_status=StagingProvenanceStatus.COMPLETE,
+                        now=self.at + timedelta(hours=1),
+                    )
+                    self.assertEqual(staged.state.value, "PUBLISHED")
+                    db.executescript((ROOT / "migrations/0033_immutable_normalizations.sql").read_text())
+                    self.assertEqual(db.execute("SELECT normalized_payload_json FROM grant_version_publications").fetchall(),
+                                     [(None,)])
+                    projection = SqliteSearchProjection(db)
+                    self.assertTrue(projection.reindex_grant_call(grant.grant_call_id).indexed)
+                    self.assertEqual(db.execute("SELECT * FROM grant_search_documents").fetchall(), before)
+                    self.assertEqual(db.execute("SELECT * FROM field_evidence ORDER BY id").fetchall(), citations)
+                    db.execute("DELETE FROM grant_search_documents")
+                    self.assertFalse(projection.reindex_grant_call(grant.grant_call_id).indexed)
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM grant_search_documents").fetchone()[0], 0)
 
     def test_failed_correction_preserves_previous_version_proof_and_retries_once(self):
         grant = self.grant()
