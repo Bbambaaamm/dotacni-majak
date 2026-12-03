@@ -90,7 +90,7 @@ npx playwright install chromium
 node scripts/verify_phase1_live.mjs "Hledám podporu na biometan"
 ```
 
-Na minimální linuxové instalaci vyžaduje Chromium také systémové knihovny. Kontrola odešle pět záměrů z hlavní stránky, porovná text se skutečnou odpovědí API, ověří cestu bez shody nebo detail a návrat na výsledek. Poslední dotaz je pozitivní kontrola. Zvolte pro ni výzvu aktuálně v katalogu. Kontrola musí otevřít zdroj ve druhém okně a ověřit úspěšnou odpověď. Posouzení věcné relevance patří do lidského hodnocení v #485.
+Na minimální linuxové instalaci vyžaduje Chromium také systémové knihovny. Kontrola odešle pět záměrů z hlavní stránky, porovná text se skutečnou odpovědí API, ověří cestu bez shody nebo detail a návrat na výsledek. Každý argument skriptu je další pozitivní kontrola. Vyberte záměry s doloženou výzvou v aktuálním katalogu. Kontrola musí otevřít zdroj ve druhém okně a ověřit úspěšnou odpověď. Posouzení věcné relevance patří do lidského hodnocení v #485.
 
 Testovací data Playwrightu jsou v `.wrangler/e2e`. Běžný web používá samostatnou D1 v `.wrangler/local`. Příkaz `npm run web:e2e` využívá vlastní servery a před spuštěním potřebuje volný port 8787.
 

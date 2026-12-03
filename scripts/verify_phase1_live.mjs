@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { chromium, expect } from "@playwright/test";
 
 // Run against the normal local web/API/catalog started by npm run dev.
-// The optional last query is a positive control chosen from this catalog.
+// Extra arguments are positive controls chosen from the catalog under test.
 const baseURL = "http://localhost:5173";
-const control = process.argv[2] || "Hledám podporu na biometan";
+const controls = process.argv.length > 2 ? process.argv.slice(2) : ["Hledám podporu na biometan"];
 const intents = [
   "Spolek chce rekonstruovat tenisové kurty",
   "Obec chce obnovit koupaliště",
@@ -15,7 +15,8 @@ const intents = [
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ baseURL, locale: "cs-CZ", viewport: { width: 390, height: 844 } });
-  for (const [i, intent] of [...intents, control].entries()) {
+  for (const [i, intent] of [...intents, ...controls].entries()) {
+    const positiveControl = i >= intents.length;
     await page.goto("/");
     const field = page.getByLabel("Co chcete uskutečnit?");
     await field.fill(intent);
@@ -29,7 +30,7 @@ try {
     assert.equal(new URL(page.url()).searchParams.get("intent"), intent);
     await expect(page.getByRole("heading", { name: intent, exact: true })).toBeVisible();
     assert.equal(data.indexState, "READY", "The live catalog must contain searchable calls.");
-    if (i === intents.length) assert.ok(data.results.length, "Positive control returned no calls.");
+    if (positiveControl) assert.ok(data.results.length, `Positive control returned no calls: ${intent}`);
     if (!data.results.length) {
       await expect(page.getByText(/Další možnosti podpory mohou existovat i mimo katalog/)).toBeVisible();
       console.log(JSON.stringify({ intent, countOnPage: 0, outcome: "no_match_in_catalog" }));
@@ -44,7 +45,7 @@ try {
     const action = page.locator("main a.button--primary[href^='https://']").first();
     await expect(action).toBeVisible();
     const officialUrl = await action.getAttribute("href");
-    if (i === intents.length) {
+    if (positiveControl) {
       const opening = page.waitForEvent("popup");
       await action.click();
       const official = await opening;
