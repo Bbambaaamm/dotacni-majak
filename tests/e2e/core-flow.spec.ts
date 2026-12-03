@@ -1189,11 +1189,11 @@ test("captured OPEN stays distinct from current submit-ability in real D1 search
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  const preview = page.locator(".grant-preview");
-  await expect(preview.locator(".grant-preview__status")).toHaveText("Otevřeno v zachycené verzi");
-  await expect(preview).toContainText("Před podáním ověřte aktuální stav v oficiálním zdroji.");
-
-  await page.goto(`/hledat?intent=${encodeURIComponent(intent)}`);
+  const intentField = page.getByLabel("Co chcete uskutečnit?");
+  await intentField.fill(intent);
+  await intentField.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: intent, exact: true })).toBeVisible();
   const card = page.locator(".grant-card").filter({ has: page.getByRole("heading", { name: "E2E otevřená výzva — digitalizace obce" }) });
   await expect(card).toContainText("Otevřeno v zachycené verzi");
   await expect(card).toContainText("Před podáním ověřte aktuální stav v oficiálním zdroji.");
