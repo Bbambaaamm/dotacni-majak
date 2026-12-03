@@ -1,6 +1,8 @@
 import type { D1DatabaseLike } from "./env";
 import { expandIntentTerms } from "./ontology";
 
+// Only strip a leading request for funding when it introduces a substantive query.
+const FUNDING_REQUEST = /^(?:hledám(?:e)?|chci|chceme)\s+(?:podporu|dotaci)\s+na\s+/iu;
 const TOKEN_RE = /[\p{L}\p{N}]+/gu;
 const ACTIVE_STATUSES = ["OPEN", "PLANNED", "ANNOUNCED"] as const;
 const INSTRUMENT_TYPES = ["GRANT", "LOAN", "GUARANTEE", "EQUITY", "MIXED", "OTHER"] as const;
@@ -18,6 +20,7 @@ export interface GrantSearchResult {
   providerName: string;
   officialDetailUrl: string | null;
   matchKind: "DIRECT" | "ONTOLOGY";
+  matchedExcerpt?: string;
 }
 
 export interface GrantSearchResponse {
@@ -57,6 +60,7 @@ interface SearchRow {
   submission_close_at: string | null;
   provider_name: string;
   official_detail_url: string | null;
+  matched_excerpt?: string;
   rank: number;
 }
 
@@ -202,7 +206,8 @@ function ftsToken(token: string, prefix = true): string {
 }
 
 export function buildDirectFtsQuery(intent: string): string {
-  const tokens = Array.from(intent.matchAll(TOKEN_RE), (match) =>
+  const subject = intent.replace(FUNDING_REQUEST, "");
+  const tokens = Array.from(subject.matchAll(TOKEN_RE), (match) =>
     match[0].toLocaleLowerCase("cs-CZ"),
   );
   return tokens.map((token) => ftsToken(token)).join(" ");
@@ -219,6 +224,10 @@ export function buildExpandedFtsQuery(terms: readonly string[]): string {
   }
   return [...new Set(clauses)].slice(0, 16).join(" OR ");
 }
+
+// FTS5 chooses a window containing query hits across all indexed text fields.
+// Retain a length sentinel so an unusually long token never yields a truncated quote.
+const MATCHED_EXCERPT = "substr(snippet(grant_search_fts, -1, '', '', ' … ', 14), 1, 321) AS matched_excerpt";
 
 async function queryFts(
   db: D1DatabaseLike,
@@ -247,6 +256,7 @@ async function queryFts(
       d.submission_close_at,
       p.name AS provider_name,
       v.official_detail_url,
+      ${MATCHED_EXCERPT},
       bm25(grant_search_fts, 0.0, 4.0, 1.5, 3.0, 1.5, 2.5) AS rank
     FROM grant_search_fts
     JOIN grant_search_documents d
@@ -302,6 +312,7 @@ async function queryDateSorted(
       v.captured_at, v.verification_status,
       d.submission_close_at, julianday(d.submission_close_at) AS close_sort,
       p.name AS provider_name, v.official_detail_url,
+      ${MATCHED_EXCERPT},
       bm25(grant_search_fts, 0.0, 4.0, 1.5, 3.0, 1.5, 2.5) AS rank,
       ${phase} AS match_phase
     FROM grant_search_fts
@@ -342,6 +353,7 @@ async function queryDateSorted(
 }
 
 function toResult(row: SearchRow, matchKind: "DIRECT" | "ONTOLOGY"): GrantSearchResult {
+  const excerpt = row.matched_excerpt;
   return {
     grantCallVersionId: row.grant_call_version_id,
     grantCallId: row.grant_call_id,
@@ -354,6 +366,7 @@ function toResult(row: SearchRow, matchKind: "DIRECT" | "ONTOLOGY"): GrantSearch
     providerName: row.provider_name,
     officialDetailUrl: row.official_detail_url,
     matchKind,
+    ...(excerpt && excerpt.length <= 320 && excerpt.trim() ? { matchedExcerpt: excerpt.trim() } : {}),
   };
 }
 
@@ -454,11 +467,13 @@ export async function searchGrants(
     WHERE d.status IN ('OPEN', 'PLANNED', 'ANNOUNCED')
   ) AS count`).first<{ count: number }>();
   const indexState = (countRow?.count ?? 0) > 0 ? "READY" : "EMPTY";
+  const termGroups = expandIntentTerms(intent);
+  const expandedTerms = termGroups.flat();
   if (indexState === "EMPTY") {
     return {
       intent,
       results: [],
-      expandedTerms: expandIntentTerms(intent),
+      expandedTerms,
       indexState,
       nextCursor: null,
       facets: cursor ? null : { status: { OPEN: 0, PLANNED: 0, ANNOUNCED: 0 },
@@ -466,9 +481,8 @@ export async function searchGrants(
     };
   }
 
-  const expandedTerms = expandIntentTerms(intent);
   const directQuery = buildDirectFtsQuery(intent);
-  const expandedQuery = buildExpandedFtsQuery(expandedTerms);
+  const expandedQuery = termGroups.map((terms) => `(${buildExpandedFtsQuery(terms)})`).join(" AND ");
   const facets = cursor ? null : await queryFacets(db, directQuery, expandedQuery,
     status, deadline, provider, closesFrom, closesBy, instrument, projectBudgetCzk);
   if (sort !== "RELEVANCE") {

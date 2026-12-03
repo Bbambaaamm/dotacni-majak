@@ -5,6 +5,7 @@ import edgesPayload from "../../../data/ontology/v1/edges.json";
 interface TermItem {
   code: string;
   name: string;
+  domain: string;
   active?: boolean;
 }
 
@@ -32,7 +33,7 @@ function normalize(value: string): string {
 }
 
 const terms = (termsPayload.terms as TermItem[]).filter((item) => item.active !== false);
-const names = new Map(terms.map((item) => [item.code, item.name]));
+const termByCode = new Map(terms.map((item) => [item.code, item]));
 const synonyms = synonymsPayload.synonyms as SynonymItem[];
 const edges = edgesPayload.edges as EdgeItem[];
 
@@ -56,7 +57,7 @@ for (const edge of edges) {
   outgoing.set(edge.from, list);
 }
 
-export function expandIntentTerms(intent: string): string[] {
+export function expandIntentTerms(intent: string): string[][] {
   const normalizedIntent = ` ${normalize(intent)} `;
   const scores = new Map<string, number>();
   const queue: Array<{ term: string; score: number; depth: number }> = [];
@@ -88,16 +89,30 @@ export function expandIntentTerms(intent: string): string[] {
     .sort((a, b) => b[1] - a[1])
     .map(([code]) => code);
 
-  const output: string[] = [];
+  // An action on its own does not identify the subject of a project.
+  // Keep alternative terms within each group; search requires both groups when present.
+  const subjects = new Set<string>();
+  const activities = new Set<string>();
   for (const code of resolvedCodes) {
-    const canonical = names.get(code);
-    if (canonical) output.push(canonical);
+    const term = termByCode.get(code);
+    if (!term) continue;
+    const group = term.domain === "ACTIVITY" ? activities : subjects;
+    group.add(term.name);
     for (const synonym of synonyms) {
       if (synonym.term === code && (synonym.weight ?? 1) >= 0.75) {
-        output.push(synonym.text);
+        group.add(synonym.text);
       }
     }
   }
 
-  return [...new Set(output)].slice(0, 24);
+  const groups = [subjects, activities].filter((group) => group.size > 0);
+  // Preserve the public response bound and reserve space for each required group.
+  return groups.map((group) => {
+    const labels = new Map<string, string>();
+    for (const label of group) {
+      const key = normalize(label);
+      if (!labels.has(key)) labels.set(key, label);
+    }
+    return [...labels.values()].slice(0, groups.length === 2 ? 12 : 16);
+  });
 }

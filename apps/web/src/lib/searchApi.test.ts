@@ -77,7 +77,8 @@ describe("search API client", () => {
       facets: null, results: [result] };
     for (const change of [{ capturedAt: undefined }, { capturedAt: "2026-02-30T20:00:00Z" },
       { capturedAt: "not-a-date" }, { verificationStatus: undefined },
-      { verificationStatus: "RECHECKED_TODAY" }]) {
+      { verificationStatus: "RECHECKED_TODAY" }, { matchedExcerpt: 7 },
+      { matchedExcerpt: "   " }, { matchedExcerpt: "x".repeat(321) }]) {
       vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...valid,
         results: [{ ...result, ...change }] }), { status: 200 })));
       await expect(searchGrants("alpha")).rejects.toMatchObject({ code: "INVALID_SEARCH_RESPONSE" });
