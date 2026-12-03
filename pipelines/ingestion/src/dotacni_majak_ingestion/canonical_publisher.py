@@ -253,78 +253,78 @@ class SqliteCanonicalPublisher:
         commit: bool = True,
     ) -> GrantPublicationResult:
         timestamp = _utc(now).isoformat()
-        candidate = self.staging.get(candidate_id)
-        if candidate is None:
-            raise CanonicalPublicationError(
-                PublicationErrorCode.CANDIDATE_NOT_FOUND,
-                f"staging candidate {candidate_id!r} not found",
-            )
-
-        was_published = candidate.state is StagingState.PUBLISHED
-        if not was_published and (
-            candidate.state is not StagingState.READY
-            or candidate.validation_status is not StagingValidationStatus.VALID
-            or candidate.provenance_status is StagingProvenanceStatus.MISSING
-        ):
-            raise CanonicalPublicationError(
-                PublicationErrorCode.CANDIDATE_NOT_READY,
-                "only VALID READY candidates with provenance may be published",
-            )
-        if candidate.entity_type != "GRANT_CALL":
-            raise CanonicalPublicationError(
-                PublicationErrorCode.PAYLOAD_INVALID,
-                "canonical publisher currently accepts GRANT_CALL candidates",
-            )
-
-        payload = _parse_payload(
-            candidate.payload,
-            default_captured_at=candidate.updated_at,
-        )
-        grant_call_id = candidate.canonical_identity
-        version_id = _stable_id(
-            "gcv_", grant_call_id, candidate.content_hash
-        )
-
-        source = self.connection.execute(
-            "SELECT id FROM source_registry WHERE code=?",
-            (candidate.source_code,),
-        ).fetchone()
-        if source is None:
-            raise CanonicalPublicationError(
-                PublicationErrorCode.SOURCE_RECORD_MISSING,
-                f"source {candidate.source_code!r} is not registered",
-            )
-        source_id = str(source[0])
-
-        source_record = self.connection.execute(
-            """SELECT id, content_hash, first_seen_at
-               FROM source_records
-               WHERE source_id=? AND external_id=?""",
-            (source_id, candidate.external_id),
-        ).fetchone()
-        if source_record is None:
-            raise CanonicalPublicationError(
-                PublicationErrorCode.SOURCE_RECORD_MISSING,
-                "source record must be observed before canonical publication",
-            )
-        if str(source_record[1] or "") != candidate.content_hash:
-            raise CanonicalPublicationError(
-                PublicationErrorCode.SOURCE_RECORD_MISMATCH,
-                "staging candidate hash differs from latest source record hash",
-            )
-
-        if self.connection.execute(
-            "SELECT 1 FROM programmes WHERE id=?",
-            (payload.programme_id,),
-        ).fetchone() is None:
-            raise CanonicalPublicationError(
-                PublicationErrorCode.PROGRAMME_MISSING,
-                f"programme {payload.programme_id!r} does not exist",
-            )
-
-        if commit:
+        if commit or not self.connection.in_transaction:
             self.connection.execute("BEGIN IMMEDIATE")
         try:
+            candidate = self.staging.get(candidate_id)
+            if candidate is None:
+                raise CanonicalPublicationError(
+                    PublicationErrorCode.CANDIDATE_NOT_FOUND,
+                    f"staging candidate {candidate_id!r} not found",
+                )
+
+            was_published = candidate.state is StagingState.PUBLISHED
+            if not was_published and (
+                candidate.state is not StagingState.READY
+                or candidate.validation_status is not StagingValidationStatus.VALID
+                or candidate.provenance_status is StagingProvenanceStatus.MISSING
+            ):
+                raise CanonicalPublicationError(
+                    PublicationErrorCode.CANDIDATE_NOT_READY,
+                    "only VALID READY candidates with provenance may be published",
+                )
+            if candidate.entity_type != "GRANT_CALL":
+                raise CanonicalPublicationError(
+                    PublicationErrorCode.PAYLOAD_INVALID,
+                    "canonical publisher currently accepts GRANT_CALL candidates",
+                )
+
+            payload = _parse_payload(
+                candidate.payload,
+                default_captured_at=candidate.updated_at,
+            )
+            grant_call_id = candidate.canonical_identity
+            version_id = _stable_id(
+                "gcv_", grant_call_id, candidate.content_hash
+            )
+
+            source = self.connection.execute(
+                "SELECT id FROM source_registry WHERE code=?",
+                (candidate.source_code,),
+            ).fetchone()
+            if source is None:
+                raise CanonicalPublicationError(
+                    PublicationErrorCode.SOURCE_RECORD_MISSING,
+                    f"source {candidate.source_code!r} is not registered",
+                )
+            source_id = str(source[0])
+
+            source_record = self.connection.execute(
+                """SELECT id, content_hash, first_seen_at
+                   FROM source_records
+                   WHERE source_id=? AND external_id=?""",
+                (source_id, candidate.external_id),
+            ).fetchone()
+            if source_record is None:
+                raise CanonicalPublicationError(
+                    PublicationErrorCode.SOURCE_RECORD_MISSING,
+                    "source record must be observed before canonical publication",
+                )
+            if str(source_record[1] or "") != candidate.content_hash:
+                raise CanonicalPublicationError(
+                    PublicationErrorCode.SOURCE_RECORD_MISMATCH,
+                    "staging candidate hash differs from latest source record hash",
+                )
+
+            if self.connection.execute(
+                "SELECT 1 FROM programmes WHERE id=?",
+                (payload.programme_id,),
+            ).fetchone() is None:
+                raise CanonicalPublicationError(
+                    PublicationErrorCode.PROGRAMME_MISSING,
+                    f"programme {payload.programme_id!r} does not exist",
+                )
+
             existing_call = self.connection.execute(
                 """SELECT programme_id, canonical_slug, current_version_id
                    FROM grant_calls WHERE id=?""",
@@ -403,20 +403,33 @@ class SqliteCanonicalPublisher:
                             "stable GrantCall identity conflicts with existing programme",
                         )
 
-            existing_version = self.connection.execute(
-                """SELECT
-                     id, version_number, title, summary, status, published_at,
-                     submission_open_at, submission_close_at, application_url,
-                     official_detail_url, currency_code, normalization_version,
-                     verification_status
-                   FROM grant_call_versions
-                   WHERE grant_call_id=? AND content_hash=?""",
-                (grant_call_id, candidate.content_hash),
+            # Observation time is not a normalized condition. Include the
+            # effective programme and all evidence/projection inputs so a
+            # change confined to citations or search still gets its own ID.
+            normalized_input = dict(candidate.payload)
+            normalized_input.pop("captured_at", None)
+            normalized_input["programme_id"] = effective_programme_id
+            normalized_json = json.dumps(normalized_input, ensure_ascii=False,
+                                         sort_keys=True, separators=(",", ":"), allow_nan=False)
+            normalization_key = hashlib.sha256(normalized_json.encode("utf-8")).hexdigest()
+            prior_raw = self.connection.execute(
+                """SELECT v.id, v.version_number, v.normalization_key,
+                          CASE WHEN v.normalization_key='legacy' THEN a.normalized_payload_json END
+                   FROM grant_call_versions v LEFT JOIN grant_version_publications a ON a.version_id=v.id
+                   WHERE v.grant_call_id=? AND v.content_hash=?
+                   ORDER BY (v.normalization_key=?) DESC, (v.normalization_key='legacy') DESC,
+                            v.version_number DESC LIMIT 1""",
+                (grant_call_id, candidate.content_hash, normalization_key),
             ).fetchone()
-
-            created_version = existing_version is None
-            normalized_changed = False
+            reused = prior_raw is not None and (
+                prior_raw[2] == normalization_key
+                or (prior_raw[2] == "legacy" and prior_raw[3] is not None
+                    and json.loads(prior_raw[3]) == normalized_input)
+            )
+            created_version = not reused
             if created_version:
+                if prior_raw is not None:
+                    version_id = _stable_id("gcv_", grant_call_id, candidate.content_hash, normalization_key)
                 version_number = int(
                     self.connection.execute(
                         """SELECT COALESCE(MAX(version_number),0)+1
@@ -432,10 +445,10 @@ class SqliteCanonicalPublisher:
                          published_at, submission_open_at, submission_close_at,
                          application_url, official_detail_url, currency_code,
                          normalization_version, content_hash,
-                         verification_status, created_at
+                         verification_status, created_at, normalization_key
                        ) VALUES (
                          ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                         ?, ?, ?, ?
+                         ?, ?, ?, ?, ?
                        )""",
                     (
                         version_id,
@@ -455,77 +468,17 @@ class SqliteCanonicalPublisher:
                         candidate.content_hash,
                         payload.verification_status,
                         timestamp,
+                        normalization_key,
                     ),
                 )
             else:
-                version_id = str(existing_version[0])
-                version_number = int(existing_version[1])
-                stored_normalized = tuple(existing_version[2:])
-                incoming_normalized = (
-                    payload.title,
-                    payload.summary,
-                    payload.status,
-                    payload.published_at,
-                    payload.submission_open_at,
-                    payload.submission_close_at,
-                    payload.application_url,
-                    payload.official_detail_url,
-                    payload.currency_code,
-                    payload.normalization_version,
-                    payload.verification_status,
-                )
-                normalized_changed = (
-                    stored_normalized != incoming_normalized
-                    or force_reproject
-                )
-                if normalized_changed:
-                    self.connection.execute(
-                        """UPDATE grant_call_versions
-                           SET title=?, summary=?, status=?, published_at=?,
-                               submission_open_at=?, submission_close_at=?,
-                               application_url=?, official_detail_url=?,
-                               currency_code=?, normalization_version=?,
-                               verification_status=?
-                           WHERE id=?""",
-                        (
-                            payload.title,
-                            payload.summary,
-                            payload.status,
-                            payload.published_at,
-                            payload.submission_open_at,
-                            payload.submission_close_at,
-                            payload.application_url,
-                            payload.official_detail_url,
-                            payload.currency_code,
-                            payload.normalization_version,
-                            payload.verification_status,
-                            version_id,
-                        ),
-                    )
-
+                version_id = str(prior_raw[0])
+                version_number = int(prior_raw[1])
             reactivation_needed = current_before != version_id
-            publication_changed = (
-                created_version
-                or reactivation_needed
-                or normalized_changed
-                or programme_migrated
-            )
+            publication_changed = created_version or reactivation_needed or programme_migrated or force_reproject
 
             evidence_count = 0
-            if publication_changed:
-                if not created_version and normalized_changed:
-                    # The same RAW can be re-normalized. Retain prior auto
-                    # evidence for audit, but exclude it from current-version
-                    # queries; manually verified evidence is not touched.
-                    self.connection.execute(
-                        """UPDATE field_evidence
-                           SET entity_type='GRANT_CALL_VERSION_SUPERSEDED'
-                           WHERE entity_type='GRANT_CALL_VERSION'
-                             AND entity_id=?
-                             AND extraction_method='SOURCE_RECORD_SNAPSHOT'
-                             AND extractor_version='trusted-ingest-v1'""",
-                        (version_id,),
-                    )
+            if created_version:
                 for item in payload.evidence:
                     field_path = _required_text(item, "field_path")
                     document_version_id = _required_text(
@@ -560,14 +513,6 @@ class SqliteCanonicalPublisher:
                         extractor_version=item.get("extractor_version"),
                         confidence_ppm=item.get("confidence_ppm"),
                     )
-                    # Reversion can reuse a previously superseded evidence ID.
-                    self.connection.execute(
-                        """UPDATE field_evidence
-                           SET entity_type='GRANT_CALL_VERSION'
-                           WHERE id=? AND entity_id=?
-                             AND entity_type='GRANT_CALL_VERSION_SUPERSEDED'""",
-                        (evidence_id, version_id),
-                    )
                     try:
                         self.evidence.save(record, commit=False)
                     except (
@@ -580,6 +525,17 @@ class SqliteCanonicalPublisher:
                         ) from exc
                     evidence_count += 1
 
+                reason = "NORMALIZATION_CORRECTED" if prior_raw is not None else (
+                    "SOURCE_CHANGED" if current_before is not None else "INITIAL"
+                )
+                self.connection.execute(
+                    """INSERT INTO grant_version_publications
+                       (version_id, previous_version_id, source_run_id, reason, normalized_payload_json)
+                       VALUES (?,?,?,?,?)""",
+                    (version_id, current_before, candidate.source_run_id, reason, normalized_json),
+                )
+
+            if publication_changed:
                 self.connection.execute(
                     """UPDATE grant_calls
                        SET programme_id=?, canonical_code=?,
@@ -616,6 +572,8 @@ class SqliteCanonicalPublisher:
                     "grantCallId": grant_call_id,
                     "grantCallVersionId": version_id,
                     "sourceCode": candidate.source_code,
+                    "previousGrantCallVersionId": current_before,
+                    "reason": reason if created_version else ("REACTIVATED" if reactivation_needed else "REINDEX_REQUESTED"),
                 }
                 if created_version:
                     suffix = ""

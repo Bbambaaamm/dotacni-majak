@@ -392,16 +392,18 @@ class TrustedLocalPublishTest(unittest.TestCase):
             )
             self.assertEqual(result.search_events_delivered, projections)
         with closing(sqlite3.connect(self.database)) as db:
-            self.assertEqual(db.execute("SELECT content_hash,submission_close_at FROM grant_call_versions").fetchall(),
-                             [(old.content_hash, corrected.submission_close_at)])
+            self.assertEqual(db.execute("SELECT content_hash,submission_close_at FROM grant_call_versions ORDER BY version_number").fetchall(),
+                             [(old.content_hash, old.submission_close_at), (old.content_hash, corrected.submission_close_at)])
             self.assertEqual(db.execute("SELECT submission_close_at FROM grant_search_documents").fetchall(),
                              [(corrected.submission_close_at,)])
-            fields = db.execute("SELECT field_path,evidence_text FROM field_evidence WHERE entity_type='GRANT_CALL_VERSION'").fetchall()
+            fields = db.execute("""SELECT fe.field_path,fe.evidence_text FROM field_evidence fe
+              JOIN grant_calls c ON c.current_version_id=fe.entity_id
+              WHERE fe.entity_type='GRANT_CALL_VERSION'""").fetchall()
             self.assertIn(("/submission_close_at", corrected.submission_close_at), fields)
             self.assertNotIn(("/submission_close_at", old.submission_close_at), fields)
             self.assertIn(("/eligibility/applicant.type", "Školy"), fields)
 
-    def test_same_raw_normalization_change_reprojects_without_new_version(self):
+    def test_same_raw_normalization_change_publishes_new_version(self):
         first = self.grant()
         publish_grants_to_local_d1(
             [first],
@@ -440,7 +442,7 @@ class TrustedLocalPublishTest(unittest.TestCase):
                 connection.execute(
                     "SELECT COUNT(*) FROM grant_call_versions"
                 ).fetchone()[0],
-                1,
+                2,
             )
             title = connection.execute(
                 """SELECT title FROM grant_search_documents"""
@@ -454,6 +456,69 @@ class TrustedLocalPublishTest(unittest.TestCase):
             )
         finally:
             connection.close()
+
+    def test_migrated_staging_reuses_legacy_id_then_keeps_it_immutable_on_correction(self):
+        grant = self.grant()
+        publish_grants_to_local_d1([grant], raw_dir=self.raw_dir, persist_root=self.persist,
+                                   adapter_version="fixture", now=self.at)
+        # Reconstruct the genuine pre-0033 schema and its previously published rows.
+        old_root = self.root / "pre0033"
+        old_root.mkdir()
+        old_file = old_root / "state.sqlite"
+        with closing(sqlite3.connect(old_file)) as db:
+            for migration in sorted((ROOT / "migrations").glob("*.sql")):
+                if migration.name.startswith("0033_"):
+                    break
+                db.executescript(migration.read_text())
+            db.execute("ATTACH DATABASE ? AS existing", (str(self.database),))
+            for table in (
+                "providers", "programmes", "grant_calls", "grant_call_versions", "source_registry",
+                "source_runs", "source_records", "source_documents", "document_versions",
+                "field_evidence", "canonical_staging_items", "grant_search_documents",
+            ):
+                columns = ",".join(row[1] for row in db.execute(f"PRAGMA main.table_info({table})"))
+                db.execute(f"INSERT INTO main.{table}({columns}) SELECT {columns} FROM existing.{table}")
+            db.commit()
+            original = db.execute("SELECT id FROM grant_call_versions").fetchone()[0]
+            db.executescript((ROOT / "migrations/0033_immutable_normalizations.sql").read_text())
+            self.assertEqual(db.execute("SELECT reason FROM grant_version_publications").fetchone()[0], "LEGACY_STAGING")
+        repeat = publish_grants_to_local_d1([grant], raw_dir=self.raw_dir, persist_root=old_root,
+                                            adapter_version="fixture", now=self.at)
+        self.assertEqual(repeat.search_events_delivered, 0)
+        changed = replace(grant, submission_close_at="2027-01-01")
+        publish_grants_to_local_d1([changed], raw_dir=self.raw_dir, persist_root=old_root,
+                                   adapter_version="fixture", now=self.at + timedelta(hours=1))
+        with closing(sqlite3.connect(old_file)) as db:
+            self.assertEqual(db.execute("SELECT submission_close_at FROM grant_call_versions WHERE id=?", (original,)).fetchone()[0],
+                             grant.submission_close_at)
+            current = db.execute("SELECT current_version_id FROM grant_calls").fetchone()[0]
+            self.assertNotEqual(current, original)
+            self.assertEqual(db.execute("SELECT submission_close_at FROM grant_search_documents WHERE grant_call_version_id=?", (current,)).fetchone()[0],
+                             changed.submission_close_at)
+
+    def test_failed_correction_preserves_previous_version_proof_and_retries_once(self):
+        grant = self.grant()
+        common = dict(raw_dir=self.raw_dir, persist_root=self.persist, adapter_version="fixture")
+        publish_grants_to_local_d1([grant], now=self.at, **common)
+        with sqlite3.connect(self.database) as db:
+            old_version = db.execute("SELECT current_version_id FROM grant_calls").fetchone()[0]
+            db.execute("""CREATE TRIGGER reject_correction BEFORE INSERT ON grant_version_publications
+                          WHEN NEW.reason='NORMALIZATION_CORRECTED'
+                          BEGIN SELECT RAISE(ABORT, 'fixture publication failure'); END""")
+        corrected = replace(grant, submission_close_at="2027-01-01")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "fixture publication failure"):
+            publish_grants_to_local_d1([corrected], now=self.at + timedelta(hours=1), **common)
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute("SELECT current_version_id FROM grant_calls").fetchone()[0], old_version)
+            self.assertEqual(db.execute("SELECT id, submission_close_at FROM grant_call_versions").fetchall(),
+                             [(old_version, grant.submission_close_at)])
+            self.assertEqual(db.execute("SELECT DISTINCT entity_id FROM field_evidence").fetchall(), [(old_version,)])
+            self.assertEqual(db.execute("SELECT grant_call_version_id FROM grant_search_documents").fetchall(), [(old_version,)])
+            self.assertEqual(db.execute("SELECT version_id FROM grant_version_publications").fetchall(), [(old_version,)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM outbox_events").fetchone()[0], 2)
+            db.execute("DROP TRIGGER reject_correction")
+        self.assertEqual(publish_grants_to_local_d1([corrected], now=self.at + timedelta(hours=2), **common).search_events_delivered, 1)
+        self.assertEqual(publish_grants_to_local_d1([corrected], now=self.at + timedelta(hours=3), **common).search_events_delivered, 0)
 
     def test_existing_raw_gains_one_applicant_quote_and_repeat_is_idempotent(self):
         grant = self.grant()
@@ -473,7 +538,7 @@ class TrustedLocalPublishTest(unittest.TestCase):
             events.append(run.search_events_delivered)
         self.assertEqual(events, [1, 1, 0])
         with sqlite3.connect(self.database) as connection:
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM grant_call_versions").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM grant_call_versions").fetchone()[0], 2)
             rows = connection.execute(
                 """SELECT fe.evidence_text, fe.verification_status, dv.sha256, sd.source_url
                    FROM field_evidence fe JOIN document_versions dv ON dv.id=fe.document_version_id
@@ -632,34 +697,41 @@ class TrustedLocalPublishTest(unittest.TestCase):
             [corrected], raw_dir=self.raw_dir, persist_root=self.persist,
             adapter_version="test-adapter-1.0", now=self.at + timedelta(hours=1),
         )
+        def fields(db, version):
+            return db.execute("""
+                SELECT field_path,evidence_text FROM field_evidence
+                WHERE entity_type='GRANT_CALL_VERSION' AND entity_id=?""", (version,)).fetchall()
+
         with sqlite3.connect(self.database) as connection:
-            evidence = connection.execute(
-                """SELECT field_path,evidence_text FROM field_evidence
-                   WHERE entity_type='GRANT_CALL_VERSION' ORDER BY field_path"""
-            ).fetchall()
-            archived = connection.execute(
-                """SELECT field_path,evidence_text FROM field_evidence
-                   WHERE entity_type='GRANT_CALL_VERSION_SUPERSEDED'"""
-            ).fetchall()
-            self.assertIn(("/title", first.title), archived)
-            self.assertIn(("/title", "Corrected title"), evidence)
-            self.assertIn(("/status", "Verified by reviewer"), evidence)
+            current = connection.execute("SELECT current_version_id FROM grant_calls").fetchone()[0]
+            self.assertNotEqual(current, version_id)
+            historical = fields(connection, version_id)
+            self.assertIn(("/title", first.title), historical)
+            self.assertIn(("/status", "Verified by reviewer"), historical)
+            self.assertIn(("/summary", first.summary), historical)
+            self.assertNotIn(("/title", corrected.title), historical)
+            evidence = fields(connection, current)
+            self.assertIn(("/title", corrected.title), evidence)
+            self.assertNotIn(("/status", "Verified by reviewer"), evidence)
             self.assertNotIn(("/title", first.title), evidence)
             self.assertNotIn(("/summary", first.summary), evidence)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM document_versions").fetchone()[0], 1)
+            correction = connection.execute(
+                """SELECT previous_version_id, reason, json_extract(normalized_payload_json, '$.title')
+                   FROM grant_version_publications WHERE version_id=?""", (current,)
+            ).fetchone()
+            self.assertEqual(correction, (version_id, "NORMALIZATION_CORRECTED", corrected.title))
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                connection.execute("UPDATE grant_call_versions SET title='rewrite' WHERE id=?", (version_id,))
         publish_grants_to_local_d1(
             [first], raw_dir=self.raw_dir, persist_root=self.persist,
             adapter_version="test-adapter-1.0", now=self.at + timedelta(hours=2),
         )
         with sqlite3.connect(self.database) as connection:
-            active = connection.execute(
-                """SELECT field_path,evidence_text FROM field_evidence
-                   WHERE entity_type='GRANT_CALL_VERSION'"""
-            ).fetchall()
-            self.assertIn(("/title", first.title), active)
-            self.assertIn(("/summary", first.summary), active)
-            self.assertNotIn(("/title", corrected.title), active)
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM grant_call_versions").fetchone()[0], 1)
+            self.assertEqual(connection.execute("SELECT current_version_id FROM grant_calls").fetchone()[0], version_id)
+            self.assertEqual(fields(connection, version_id), historical)
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM grant_call_versions").fetchone()[0], 2)
+            self.assertEqual(connection.execute("SELECT grant_call_version_id FROM grant_search_documents").fetchall(), [(version_id,)])
 
     def test_unchanged_raw_refresh_advances_last_seen_without_rewriting_version(self):
         publish_grants_to_local_d1(
@@ -759,7 +831,7 @@ class TrustedLocalPublishTest(unittest.TestCase):
             ).fetchone()[0]
             self.assertEqual(programme, official.programme_id)
             self.assertEqual(
-                connection.execute("SELECT COUNT(*) FROM grant_call_versions").fetchone()[0], 2
+                connection.execute("SELECT COUNT(*) FROM grant_call_versions").fetchone()[0], 3
             )
 
         with self.assertRaises(CanonicalPublicationError):

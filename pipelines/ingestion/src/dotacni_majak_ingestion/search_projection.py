@@ -46,11 +46,8 @@ class SqliteSearchProjection:
 
         version_id = str(row[0])
         staged = self.connection.execute(
-            """SELECT payload_json
-               FROM canonical_staging_items
-               WHERE published_entity_id=?
-               ORDER BY published_at DESC, id DESC
-               LIMIT 1""",
+            """SELECT normalized_payload_json FROM grant_version_publications
+               WHERE version_id=?""",
             (version_id,),
         ).fetchone()
         projection_fields: dict[str, object] = {}

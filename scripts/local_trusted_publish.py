@@ -25,12 +25,13 @@ _REQUIRED_TABLES = {
     "source_registry",
     "source_runs",
     "canonical_staging_items",
+    "grant_version_publications",
     "grant_search_documents",
     "outbox_events",
 }
 _REQUIRED_INDEXES = {
     "idx_source_documents_identity",
-    "idx_grant_versions_call_content",
+    "idx_grant_versions_normalization",
 }
 
 
@@ -63,13 +64,13 @@ def _has_current_identity_schema(connection: sqlite3.Connection) -> bool:
         indexes["idx_source_documents_identity"].lower().split()
     )
     grant_version_index = " ".join(
-        indexes["idx_grant_versions_call_content"].lower().split()
+        indexes["idx_grant_versions_normalization"].lower().split()
     )
     return (
         "create unique index" in source_document_index
         and "source_id, document_type, source_url" in source_document_index
         and "create unique index" in grant_version_index
-        and "grant_call_id, content_hash" in grant_version_index
+        and "grant_call_id, content_hash, normalization_key" in grant_version_index
     )
 
 
@@ -100,7 +101,7 @@ def discover_local_d1_database(persist_root: str | Path) -> Path:
     if not matches:
         raise RuntimeError(
             "No fully migrated Dotační maják D1 SQLite database found under "
-            f"{root}; migrations through identity indexes 0025/0026 are required."
+            f"{root}; migrations through identity indexes 0025/0033 are required."
         )
     if len(matches) > 1:
         listing = ", ".join(str(path) for path in sorted(matches))
