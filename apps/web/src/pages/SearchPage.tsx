@@ -757,9 +757,7 @@ export function SearchPage() {
                   </span>
                 </div>
 
-                {grant.summary ? (
-                  <p className="results-lead">{grant.summary}</p>
-                ) : null}
+                <p className="results-lead">{grant.summary.trim() || "Účel výzvy není v načtených údajích uveden."}</p>
                 {grant.status === "OPEN" ? <p className="fine-print">{OPEN_STATUS_NOTE}</p> : null}
 
                 <div className="grant-grid">
