@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urljoin, urlsplit
-from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
+
+from dotacni_majak_source_sdk.source_dates import czech_source_date, comparison_instant
 
 from dotacni_majak_source_sdk import (
     AdapterContext,
@@ -34,12 +35,7 @@ LISTING_URL = "https://opzp.cz/nabidka-dotaci"
 _ALLOWED_HOSTS = {"opzp.cz", "www.opzp.cz", "2021-2027.opzp.cz"}
 _DETAIL_LINK_RE = re.compile(r"^/dotace/(\d+)-vyzva/?$", re.I)
 _CALL_NUMBER_RE = re.compile(r"\b(\d{1,3})\.\s*výzva\b", re.I)
-_DATE_RANGE_RE = re.compile(
-    r"(\d{1,2})\.\s*(\d{1,2})\.\s*(20\d{2})\s*[-–]\s*"
-    r"(\d{1,2})\.\s*(\d{1,2})\.\s*(20\d{2})"
-)
 _MONEY_RE = re.compile(r"([0-9][0-9\s\u00a0]*)\s*Kč\b", re.I)
-_LOCAL_TZ = ZoneInfo("Europe/Prague")
 
 
 def _clean(text: str) -> str:
@@ -92,22 +88,14 @@ def _segment(text: str, label: str, next_labels: tuple[str, ...]) -> str | None:
     return _clean(remainder) or None
 
 
-def _parse_date_range(value: str | None) -> tuple[datetime | None, datetime | None]:
+def _parse_date_range(value: str | None) -> tuple[str | None, str | None]:
     if not value:
         return None, None
-
-    match = _DATE_RANGE_RE.search(value)
-    if not match:
+    # Match the range delimiter, never a hyphen in an ISO date or offset.
+    parts = re.split(r"\s*[–—]\s*|\s+-\s+|\s*-\s*(?=\d{1,2}\.)", value, maxsplit=1)
+    if len(parts) != 2:
         return None, None
-
-    sd, sm, sy, ed, em, ey = (int(part) for part in match.groups())
-    start = datetime(sy, sm, sd, tzinfo=_LOCAL_TZ)
-    end = datetime.combine(
-        datetime(ey, em, ed).date(),
-        time.max,
-        tzinfo=_LOCAL_TZ,
-    )
-    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    return czech_source_date(parts[0]), czech_source_date(parts[1])
 
 
 def _allocation_czk(value: str | None) -> int | None:
@@ -445,8 +433,8 @@ class OpzpAdapter(SourceAdapter):
         opens_at, closes_at = _parse_date_range(submission_text)
         native_status = _native_status(
             status_text,
-            opens_at=opens_at,
-            closes_at=closes_at,
+            opens_at=comparison_instant(opens_at),
+            closes_at=comparison_instant(closes_at, closing=True),
             now=ctx.now,
         )
 
@@ -466,12 +454,8 @@ class OpzpAdapter(SourceAdapter):
                 "officialStatusText": status_text,
                 "callType": call_type,
                 "submissionText": submission_text,
-                "submissionOpenAt": (
-                    opens_at.isoformat() if opens_at else None
-                ),
-                "submissionCloseAt": (
-                    closes_at.isoformat() if closes_at else None
-                ),
+                "submissionOpenAt": opens_at,
+                "submissionCloseAt": closes_at,
                 "allocationCzk": _allocation_czk(allocation_text),
                 "descriptionText": _description_text(soup),
                 "applicants": applicants,

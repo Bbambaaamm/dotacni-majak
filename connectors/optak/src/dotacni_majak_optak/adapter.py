@@ -10,6 +10,8 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
+from dotacni_majak_source_sdk.source_dates import czech_source_date
+
 from dotacni_majak_source_sdk import (
     AdapterContext,
     ArtifactFetchResult,
@@ -162,9 +164,9 @@ def _detail_date(soup: BeautifulSoup, label: str) -> str | None:
             if isinstance(element, str) and element.strip() and element.parent is not heading:
                 parts.append(element.strip())
         value = _clean(" ".join(parts))
-        parsed = _parse_datetime(value)
+        parsed = czech_source_date(value)
         if parsed is not None:
-            return parsed.isoformat() if ":" in value else parsed.astimezone(_LOCAL_TZ).date().isoformat()
+            return parsed
     return None
 
 

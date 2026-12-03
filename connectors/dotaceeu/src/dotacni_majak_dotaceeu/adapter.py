@@ -2,15 +2,16 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urljoin, urlsplit
-from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
+
+from dotacni_majak_source_sdk.source_dates import czech_source_date
 
 from dotacni_majak_source_sdk import (
     AdapterContext,
@@ -35,7 +36,6 @@ from dotacni_majak_source_sdk import (
 LISTING_URL = "https://www.dotaceeu.cz/cs/jak-ziskat-dotaci/vyzvy"
 _ALLOWED_HOSTS = {"dotaceeu.cz", "www.dotaceeu.cz"}
 _DETAIL_PATH_MARKER = "/jak-ziskat-dotaci/vyzvy/obdobi-"
-_LOCAL_TZ = ZoneInfo("Europe/Prague")
 
 
 def _clean(value: str) -> str:
@@ -58,22 +58,6 @@ def _external_id(url: str) -> str:
     if slug:
         return f"DOTACEEU-{slug[:96]}"
     return "DOTACEEU-" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:20]
-
-
-def _parse_local_date(value: str | None, *, end_of_day: bool = False) -> datetime | None:
-    if not value:
-        return None
-    cleaned = _clean(value)
-    for fmt in ("%d. %m. %Y", "%d.%m.%Y", "%d. %m. %Y %H:%M"):
-        try:
-            parsed = datetime.strptime(cleaned, fmt)
-            if end_of_day and "%H" not in fmt:
-                parsed = datetime.combine(parsed.date(), time.max)
-            parsed = parsed.replace(tzinfo=_LOCAL_TZ)
-            return parsed.astimezone(timezone.utc)
-        except ValueError:
-            continue
-    return None
 
 
 def _status(value: str | None) -> str:
@@ -423,21 +407,9 @@ class DotaceEuAdapter(SourceAdapter):
                 "programme": programme,
                 "priorityAxis": priority_axis,
                 "eligibleApplicantsText": applicants,
-                "applicationAccessAt": (
-                    _parse_local_date(access_text).isoformat()
-                    if _parse_local_date(access_text)
-                    else None
-                ),
-                "submissionOpenAt": (
-                    _parse_local_date(opens_text).isoformat()
-                    if _parse_local_date(opens_text)
-                    else None
-                ),
-                "submissionCloseAt": (
-                    _parse_local_date(closes_text, end_of_day=True).isoformat()
-                    if _parse_local_date(closes_text, end_of_day=True)
-                    else None
-                ),
+                "applicationAccessAt": czech_source_date(access_text),
+                "submissionOpenAt": czech_source_date(opens_text),
+                "submissionCloseAt": czech_source_date(closes_text),
                 "officialStatusText": status_text,
                 "moreInfoUrl": _more_info_url(soup),
                 "history": _history_rows(soup),

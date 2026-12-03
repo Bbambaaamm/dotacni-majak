@@ -127,14 +127,28 @@ class OpzpAdapterTest(unittest.IsolatedAsyncioTestCase):
             "Veřejnoprávní instituce",
             record.raw_fields["applicants"],
         )
-        self.assertIsNotNone(record.raw_fields["submissionOpenAt"])
-        self.assertIsNotNone(record.raw_fields["submissionCloseAt"])
+        self.assertEqual(record.raw_fields["submissionOpenAt"], "2026-03-04")
+        self.assertEqual(record.raw_fields["submissionCloseAt"], "2026-11-18")
         self.assertTrue(record.snapshot_ids)
         self.assertEqual(len(record.artifacts), 2)
         self.assertEqual(
             {artifact.role for artifact in record.artifacts},
             {"CALL_DOCUMENT", "GUIDELINES"},
         )
+
+    async def test_mixed_date_range_keeps_explicit_time_through_normalization(self):
+        detail = DETAIL.replace("4. 3. 2026 - 18. 11. 2026", "4. 3. 2026 – 18. 11. 2026 15:06:34")
+        with tempfile.TemporaryDirectory() as tmp, patch(__name__ + ".DETAIL", detail):
+            client, ctx = await self.make_context(tmp)
+            try:
+                adapter = OpzpAdapter()
+                item = (await adapter.discover(ctx, None)).items[0]
+                record = (await adapter.fetch_record(ctx, item)).record
+                grant = OpzpGrantNormalizer().normalize(item, record, ctx.now)
+            finally:
+                await client.aclose()
+        self.assertEqual(grant.submission_open_at, "2026-03-04")
+        self.assertEqual(grant.submission_close_at, "2026-11-18T14:06:34+00:00")
 
     async def test_public_layout_publishes_only_scoped_text_and_declared_status(self):
         html = DETAIL.replace(

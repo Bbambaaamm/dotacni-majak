@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 from bs4 import BeautifulSoup
 from openpyxl import load_workbook
 
+from dotacni_majak_source_sdk.source_dates import czech_source_date
+
 from dotacni_majak_source_sdk import (
     AdapterContext,
     ArtifactFetchResult,
@@ -74,15 +76,6 @@ def _parse_date(value: str | None, *, end_of_day: bool = False) -> datetime | No
         except ValueError:
             continue
     return None
-
-
-def _source_date(value: str | None) -> str | None:
-    parsed = _parse_date(value)
-    if parsed is None:
-        return None
-    if ":" not in value:
-        return parsed.astimezone(_LOCAL_TZ).date().isoformat()
-    return parsed.isoformat()
 
 
 def _status(value: str | None) -> str:
@@ -482,8 +475,8 @@ class IropAdapter(SourceAdapter):
                 "programme": "IROP 2021–2027",
                 "detailTitle": title if h1 is not None else None,
                 "detailStatusText": status_text,
-                "detailOpenAt": _source_date(opens_text),
-                "detailCloseAt": _source_date(closes_text),
+                "detailOpenAt": czech_source_date(opens_text),
+                "detailCloseAt": czech_source_date(closes_text),
                 "callNumber": call_number,
                 "callType": call_type,
                 "applicationAccessAt": _parse_date(access_text).isoformat() if _parse_date(access_text) else None,

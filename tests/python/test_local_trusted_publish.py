@@ -381,6 +381,26 @@ class TrustedLocalPublishTest(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_refresh_repairs_synthetic_clock_without_touching_raw_or_other_evidence(self):
+        old = replace(self.grant(), submission_close_at="2026-12-17T22:59:59.999999+00:00",
+                      applicant_types_text="Školy")
+        corrected = replace(old, submission_close_at="2026-12-17")
+        for attempt, (row, projections) in enumerate([(old, 1), (corrected, 1), (corrected, 0)]):
+            result = publish_grants_to_local_d1(
+                [row], raw_dir=self.raw_dir, persist_root=self.persist,
+                adapter_version="test", now=self.at + timedelta(hours=attempt),
+            )
+            self.assertEqual(result.search_events_delivered, projections)
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(db.execute("SELECT content_hash,submission_close_at FROM grant_call_versions").fetchall(),
+                             [(old.content_hash, corrected.submission_close_at)])
+            self.assertEqual(db.execute("SELECT submission_close_at FROM grant_search_documents").fetchall(),
+                             [(corrected.submission_close_at,)])
+            fields = db.execute("SELECT field_path,evidence_text FROM field_evidence WHERE entity_type='GRANT_CALL_VERSION'").fetchall()
+            self.assertIn(("/submission_close_at", corrected.submission_close_at), fields)
+            self.assertNotIn(("/submission_close_at", old.submission_close_at), fields)
+            self.assertIn(("/eligibility/applicant.type", "Školy"), fields)
+
     def test_same_raw_normalization_change_reprojects_without_new_version(self):
         first = self.grant()
         publish_grants_to_local_d1(
