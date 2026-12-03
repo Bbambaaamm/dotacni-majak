@@ -6,7 +6,7 @@ Tento dokument popisuje, jak nový přispěvatel spustí Dotační maják na lok
 
 | Nástroj | Minimální verze | Proč |
 |---|---|---|
-| Node.js | 20 (doporučeno 24 — viz `.nvmrc`) | Web, API, Wrangler CLI |
+| Node.js | 24 podle `.nvmrc` | Web, API, Wrangler CLI |
 | npm | 10+ | Balíčky a workspace skripty |
 | Python 3 | 3.12 | Ingestion pipeline (`dev:data:refresh`) |
 
@@ -68,6 +68,32 @@ npm test
 
 Spustí: `scripts/validate_schemas.py` + Python unit testy.
 
+## Ověření hledání se skutečnými daty
+
+V čerstvé pracovní kopii s Node.js 24 a Pythonem 3.12+ spusťte:
+
+```bash
+npm ci
+npm run prerequisites
+npm run dev:db:migrate
+DEV_EU_FUNDING_LIMIT=5 npm run dev:data:refresh
+npm run dev
+```
+
+Limit 5 v tomto příkladu omezuje vzorek EU Funding & Tenders. Ostatní zdroje mají vlastní rozsah. Na Windows nastavíte stejnou hodnotu v PowerShellu přes `$env:DEV_EU_FUNDING_LIMIT = '5'`.
+Otevřete http://localhost:5173 a na stránce Pokrytí katalogu zkontrolujte skutečné počty daného prostředí. Výstup obnovy a lokální marker `.local/data-refresh.json` uvádějí úspěšné i neúspěšné zdroje. Stav katalogu se při pozdějším spuštění může změnit.
+
+V druhém terminálu spusťte:
+
+```bash
+npx playwright install chromium
+node scripts/verify_phase1_live.mjs "Hledám podporu na biometan"
+```
+
+Na minimální linuxové instalaci vyžaduje Chromium také systémové knihovny. Kontrola odešle pět záměrů z hlavní stránky, porovná text se skutečnou odpovědí API, ověří cestu bez shody nebo detail a návrat na výsledek. Poslední dotaz je pozitivní kontrola. Zvolte pro ni výzvu aktuálně v katalogu. Kontrola musí otevřít zdroj ve druhém okně a ověřit úspěšnou odpověď. Posouzení věcné relevance patří do lidského hodnocení v #485.
+
+Testovací data Playwrightu jsou v `.wrangler/e2e`. Běžný web používá samostatnou D1 v `.wrangler/local`. Příkaz `npm run web:e2e` využívá vlastní servery a před spuštěním potřebuje volný port 8787.
+
 ## Troubleshooting
 
 ### `python3: command not found`
@@ -101,7 +127,7 @@ Ujisti se, že Wrangler je nainstalovaný (`npm install`).
 
 ### Data refresh selže pro jeden zdroj
 
-Každý zdroj má izolovaný refresh. Selhání jednoho neovlivní ostatní. Poslední úspěšná data zůstanou v `.local/`.
+Každý zdroj má izolovaný refresh. Selhání jednoho neovlivní ostatní. Poslední publikované verze zůstávají v lokální D1 v `.wrangler/local` a původní snímky v `.local/raw`.
 
 ## Security / privacy
 
