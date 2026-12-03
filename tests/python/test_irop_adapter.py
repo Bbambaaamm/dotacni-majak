@@ -176,6 +176,24 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
             {"CALL_DOCUMENT", "GUIDELINES", "ANNEX"},
         )
 
+    async def test_public_layout_applicants_and_media_handler_document(self):
+        html = DETAIL.replace(
+            "<tr><td>Oprávnění žadatelé:</td><td>kraje; obce; organizace zřizované nebo zakládané kraji / obcemi</td></tr>",
+            "",
+        ).replace("</table>", '</table><div>Oprávnění žadatelé: <span>kraje a obce</span></div>', 1)
+        html = html.replace("/media/files/120-text-vyzvy.pdf", "/getmedia/call-id/text.pdf.aspx?ext=.pdf")
+        with patch(__name__ + ".DETAIL", html), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                adapter = IropAdapter()
+                item = next(i for i in (await adapter.discover(ctx, None)).items if i.external_id == "IROP-120")
+                record = (await adapter.fetch_record(ctx, item)).record
+                grant = ProgrammeNormalizer(adapter).normalize(item, record, ctx.now)
+            finally:
+                await client.aclose()
+        self.assertEqual(grant.applicant_types_text, "kraje a obce")
+        self.assertTrue(any(url.endswith("text.pdf.aspx?ext=.pdf") for _, url in grant.document_links))
+
     async def test_call_document_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             client, ctx = await self.context(tmp)

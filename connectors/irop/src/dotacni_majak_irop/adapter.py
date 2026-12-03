@@ -267,6 +267,9 @@ def _xlsx_items(content: bytes) -> list[DiscoveryItem]:
 
 def _mime_hint(url: str) -> str | None:
     path = urlsplit(url).path.casefold()
+    # IROP serves named files through Kentico (e.g. /getmedia/.../text.pdf.aspx).
+    if path.startswith("/getmedia/") and path.endswith(".aspx"):
+        path = path.removesuffix(".aspx")
     if path.endswith(".pdf"):
         return "application/pdf"
     if path.endswith(".zip"):
@@ -453,6 +456,11 @@ class IropAdapter(SourceAdapter):
         opens_text = _pair(pairs, "Zahájení příjmu žádostí")
         closes_text = _pair(pairs, "Ukončení příjmu žádostí")
         applicants = _pair(pairs, "Oprávnění žadatelé")
+        if not applicants:
+            label = soup.find(string=lambda value: value and value.strip().casefold() == "oprávnění žadatelé:")
+            value = label.find_next_sibling("span") if label is not None else None
+            if value is not None:
+                applicants = _clean(value.get_text(" ", strip=True)) or None
         general_info = _section_text(soup, "Obecné informace")
 
         allocation = None
