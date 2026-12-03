@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -13,6 +14,8 @@ sys.path.insert(0, str(ROOT / "connectors" / "irop" / "src"))
 sys.path.insert(0, str(ROOT / "pipelines" / "ingestion" / "src"))
 
 from dotacni_majak_ingestion.snapshot import LocalRawSnapshotStore
+sys.path.insert(0, str(ROOT / "scripts"))
+from local_ingest_programme import ProgrammeNormalizer
 from dotacni_majak_irop import IropAdapter
 from dotacni_majak_source_sdk import AdapterContext, GuardedHttpClient
 
@@ -123,6 +126,18 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(i120.native_status_hint, "OPEN")
         self.assertTrue(i120.metadata["calendar_snapshot_id"])
 
+    async def test_postback_calendar_falls_back_to_public_html(self):
+        html = LISTING.replace("/media/calendar/irop.xlsx", "javascript:__doPostBack('calendar','')")
+        with patch(__name__ + ".LISTING", html), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                page = await IropAdapter().discover(ctx, None)
+            finally:
+                await client.aclose()
+        self.assertEqual({i.external_id for i in page.items}, {"IROP-118", "IROP-120"})
+        self.assertTrue(all(i.metadata.get("listing_snapshot_id") for i in page.items))
+        self.assertTrue(all("calendar_snapshot_id" not in i.metadata for i in page.items))
+
     async def test_detail_extracts_decision_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
             client, ctx = await self.context(tmp)
@@ -136,6 +151,17 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(record)
         self.assertEqual(record.native_status, "OPEN")
+        grant = ProgrammeNormalizer(adapter).normalize(item, record, ctx.now)
+        grant.validate()
+        self.assertEqual(grant.submission_close_at, "2026-12-17")
+        self.assertEqual(grant.raw_snapshot_id, record.snapshot_ids[0])
+        self.assertEqual(grant.applicant_types_text, record.raw_fields["eligibleApplicantsText"])
+        self.assertTrue(grant.document_links)
+        for key in ["callNumber", "detailStatusText", "detailTitle"]:
+            missing = record.model_copy(update={"raw_fields": {**record.raw_fields, key: None}})
+            with self.assertRaises(ValueError):
+                ProgrammeNormalizer(adapter).normalize(item, missing, ctx.now)
+
         self.assertEqual(record.raw_fields["callNumber"], "120")
         self.assertEqual(record.raw_fields["callType"], "Průběžná")
         self.assertIn("kraje; obce", record.raw_fields["eligibleApplicantsText"])

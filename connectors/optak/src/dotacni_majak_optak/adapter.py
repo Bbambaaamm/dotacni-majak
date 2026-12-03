@@ -150,6 +150,24 @@ def _heading_value(soup: BeautifulSoup, label: str) -> str | None:
     return None
 
 
+def _detail_date(soup: BeautifulSoup, label: str) -> str | None:
+    # Date and optional time appear in consecutive elements below a heading.
+    for heading in soup.find_all(re.compile(r"^h[1-6]$")):
+        if _clean(heading.get_text(" ", strip=True)).casefold() != label.casefold():
+            continue
+        parts = []
+        for element in heading.next_elements:
+            if getattr(element, "name", None) in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+                break
+            if isinstance(element, str) and element.strip() and element.parent is not heading:
+                parts.append(element.strip())
+        value = _clean(" ".join(parts))
+        parsed = _parse_datetime(value)
+        if parsed is not None:
+            return parsed.isoformat() if ":" in value else parsed.astimezone(_LOCAL_TZ).date().isoformat()
+    return None
+
+
 def _segment(text: str, start_label: str, end_labels: tuple[str, ...]) -> str | None:
     folded = text.casefold()
     start = folded.find(start_label.casefold())
@@ -464,6 +482,10 @@ class OpTakAdapter(SourceAdapter):
             published_at=item.published_at_hint,
             raw_fields={
                 "programme": "OP TAK 2021–2027",
+                "detailTitle": title if h1 is not None else None,
+                "detailStatus": _detail_status(soup, None),
+                "detailOpenAt": _detail_date(soup, "Zahájení příjmu"),
+                "detailCloseAt": _detail_date(soup, "Ukončení příjmu"),
                 "activityFocus": item.metadata.get("activityFocus"),
                 "announcedAt": item.metadata.get("announcedAt"),
                 "submissionOpenAt": item.metadata.get("submissionOpenAt"),

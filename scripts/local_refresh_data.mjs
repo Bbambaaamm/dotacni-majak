@@ -70,6 +70,12 @@ requireSuccess(venvPython, [
   "connectors/dotaceeu",
   "-e",
   "connectors/eu-funding",
+  "-e",
+  "connectors/opzp",
+  "-e",
+  "connectors/irop",
+  "-e",
+  "connectors/optak",
 ]);
 
 const {
@@ -86,7 +92,22 @@ const sources = [
   {
     code: "DOTACEEU",
     command: ["scripts/local_ingest_dotaceeu.py"],
-    coverage: { mode: "full" },
+    coverage: { mode: "partial", scope: "public_listing_and_available_calendar" },
+  },
+  {
+    code: "OPZP",
+    command: ["scripts/local_ingest_opzp.py"],
+    coverage: { mode: "partial", scope: "public_html_listing" },
+  },
+  {
+    code: "IROP",
+    command: ["scripts/local_ingest_programme.py", "IROP"],
+    coverage: { mode: "partial", scope: "public_listing_and_available_calendar" },
+  },
+  {
+    code: "OPTAK",
+    command: ["scripts/local_ingest_programme.py", "OPTAK", "--limit", "12"],
+    coverage: { mode: "partial", scope: "public_listing_open_first", limit: 12 },
   },
   {
     code: "EU_FT",

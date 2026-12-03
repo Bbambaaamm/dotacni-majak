@@ -76,6 +76,15 @@ def _parse_date(value: str | None, *, end_of_day: bool = False) -> datetime | No
     return None
 
 
+def _source_date(value: str | None) -> str | None:
+    parsed = _parse_date(value)
+    if parsed is None:
+        return None
+    if ":" not in value:
+        return parsed.astimezone(_LOCAL_TZ).date().isoformat()
+    return parsed.isoformat()
+
+
 def _status(value: str | None) -> str:
     lowered = (value or "").casefold()
     if "zruš" in lowered:
@@ -216,6 +225,8 @@ def _calendar_link(html: str) -> str | None:
     for anchor in soup.find_all("a", href=True):
         text = _clean(anchor.get_text(" ", strip=True)).casefold()
         href = urljoin(LISTING_URL, anchor["href"])
+        if urlsplit(href).scheme.casefold() == "javascript":
+            continue
         if "stáhnout kalendář" in text or "stahnout kalendar" in text:
             return href
         if href.casefold().endswith(".xlsx") and "kalend" in text:
@@ -461,6 +472,10 @@ class IropAdapter(SourceAdapter):
             native_status=_status(status_text) if status_text else (item.native_status_hint or "UNKNOWN"),
             raw_fields={
                 "programme": "IROP 2021–2027",
+                "detailTitle": title if h1 is not None else None,
+                "detailStatusText": status_text,
+                "detailOpenAt": _source_date(opens_text),
+                "detailCloseAt": _source_date(closes_text),
                 "callNumber": call_number,
                 "callType": call_type,
                 "applicationAccessAt": _parse_date(access_text).isoformat() if _parse_date(access_text) else None,
