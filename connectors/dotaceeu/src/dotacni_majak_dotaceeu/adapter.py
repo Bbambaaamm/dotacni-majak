@@ -182,6 +182,9 @@ def _xlsx_link(html: str) -> str | None:
     for anchor in soup.find_all("a", href=True):
         text = _clean(anchor.get_text(" ", strip=True)).casefold()
         href = urljoin(LISTING_URL, anchor["href"])
+        # An ASP.NET postback is an action, not a downloadable calendar.
+        if urlsplit(href).scheme.casefold() == "javascript":
+            continue
         if "stáhnout kalendář" in text or "stahnout kalendar" in text:
             return href
         if href.casefold().endswith(".xlsx") and "kalend" in text:
