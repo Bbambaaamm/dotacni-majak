@@ -216,10 +216,11 @@ def _listing_html_items(html: str) -> list[DiscoveryItem]:
 
 
 def _more_listing(html: str, initial_count: int) -> tuple[str, int, int] | None:
-    markers = BeautifulSoup(html, "html.parser").select("span.js-more")
+    soup = BeautifulSoup(html, "html.parser")
+    markers = soup.select("span.js-more")
     if not markers:
-        if initial_count >= 10:
-            raise RuntimeError("IROP listing has ten cards but no usable pagination marker")
+        if soup.select_one("ul.js-ajax-list, li.js-ajax-item") or initial_count >= 10:
+            raise RuntimeError("IROP listing has official cards but no usable pagination marker")
         return None
     if len(markers) != 1:
         raise RuntimeError("IROP listing has ambiguous pagination markers")
@@ -460,7 +461,6 @@ class IropAdapter(SourceAdapter):
                     metadata = {
                         **(existing.metadata if existing else {}),
                         **item.metadata,
-                        "listing_snapshot_id": listing_snapshot,
                         "calendar_snapshot_id": calendar_snapshot,
                         "calendar_url": calendar_url,
                     }

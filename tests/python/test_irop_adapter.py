@@ -153,8 +153,10 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("IROP-120", ids)
         self.assertIn("IROP-122", ids)
         i120 = next(i for i in page.items if i.external_id == "IROP-120")
+        i122 = next(i for i in page.items if i.external_id == "IROP-122")
         self.assertEqual(i120.native_status_hint, "OPEN")
         self.assertTrue(i120.metadata["calendar_snapshot_id"])
+        self.assertNotIn("listing_snapshot_id", i122.metadata)
 
     async def test_postback_calendar_falls_back_to_public_html(self):
         html = LISTING.replace("/media/calendar/irop.xlsx", "javascript:__doPostBack('calendar','')")
@@ -193,6 +195,36 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(any("page=8" in row["source_url"] for row in snapshots))
 
+    async def test_calendar_keeps_each_item_listing_snapshot_provenance(self):
+        first = listing_page(list(range(110, 100, -1)), more=True)
+        first += '<a href="/media/calendar/irop.xlsx">Stáhnout kalendář [XLXS]</a>'
+        second = listing_page([120, *range(100, 91, -1)])
+        self.ajax_pages[2] = second
+        self.ajax_pages[3] = second
+        with patch(__name__ + ".LISTING", first), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                page = await IropAdapter().discover(ctx, None)
+            finally:
+                await client.aclose()
+            sources = {
+                row["snapshot_id"]: row["source_url"]
+                for path in Path(tmp).rglob("*.json")
+                if (row := json.loads(path.read_text(encoding="utf-8"))).get("snapshot_id")
+            }
+
+        self.assertTrue(page.is_complete)
+        self.assertEqual(page.total_hint, 21)
+        i120 = next(item for item in page.items if item.external_id == "IROP-120")
+        i122 = next(item for item in page.items if item.external_id == "IROP-122")
+        self.assertEqual(sources[i120.metadata["listing_snapshot_id"]],
+                         "https://irop.gov.cz/cs/systemove-stranky/ajax-pages/vyzvyajax2021new?count=10&page=2")
+        self.assertEqual(sources[i120.metadata["calendar_snapshot_id"]],
+                         "https://irop.gov.cz/media/calendar/irop.xlsx")
+        self.assertNotIn("listing_snapshot_id", i122.metadata)
+        self.assertEqual(sources[i122.metadata["calendar_snapshot_id"]],
+                         "https://irop.gov.cz/media/calendar/irop.xlsx")
+
     async def test_paged_discovery_fails_closed_on_request_or_parse_failure(self):
         first = listing_page(list(range(120, 110, -1)), more=True)
         self.ajax_pages[2] = listing_page(list(range(110, 100, -1)))
@@ -220,6 +252,16 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
             finally:
                 await client.aclose()
         with patch(__name__ + ".LISTING", listing_page(list(range(120, 110, -1)))):
+            with tempfile.TemporaryDirectory() as tmp:
+                client, ctx = await self.context(tmp)
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "no usable pagination marker"):
+                        await IropAdapter().discover(ctx, None)
+                finally:
+                    await client.aclose()
+
+    async def test_nine_official_cards_without_more_marker_fail_closed(self):
+        with patch(__name__ + ".LISTING", listing_page(list(range(120, 111, -1)))):
             with tempfile.TemporaryDirectory() as tmp:
                 client, ctx = await self.context(tmp)
                 try:
