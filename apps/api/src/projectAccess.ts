@@ -1,11 +1,20 @@
 import type { Env } from "./env";
 import { hashShareToken } from "./share";
+import { readBoundedBody } from "./boundedBody";
+import { BODY_LIMIT_BYTES } from "./bodyPolicy";
 
 const OWNER_TOKEN_DOMAIN = "dotacni-majak-project-owner-v1\0";
 const TOKEN_RE = /^[A-Za-z0-9_-]{40,128}$/;
-const MAX_BODY_BYTES = 16 * 1024;
 const DEFAULT_SHARE_DAYS = 30;
 const MAX_SHARE_DAYS = 365;
+const PROJECT_FIELDS = new Set([
+  "title",
+  "naturalLanguageIntent",
+  "currencyCode",
+  "estimatedTotalBudgetMinor",
+  "plannedStart",
+  "plannedEnd",
+]);
 
 export interface CreateProjectInput {
   title: string | null;
@@ -33,11 +42,14 @@ export function bearerToken(request: Request): string | null {
 }
 
 export async function parseProjectInput(request: Request): Promise<CreateProjectInput> {
-  const raw = await boundedJsonBody(request);
+  const raw = await boundedJsonBody(request, BODY_LIMIT_BYTES.project);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new ApiInputError("INVALID_PROJECT");
   }
   const value = raw as Record<string, unknown>;
+  if (Object.keys(value).some((key) => !PROJECT_FIELDS.has(key))) {
+    throw new ApiInputError("UNKNOWN_PROJECT_FIELD");
+  }
   const intent = typeof value.naturalLanguageIntent === "string"
     ? value.naturalLanguageIntent.trim()
     : "";
@@ -45,15 +57,17 @@ export async function parseProjectInput(request: Request): Promise<CreateProject
     throw new ApiInputError("INVALID_PROJECT_INTENT");
   }
 
-  const title = value.title == null
-    ? null
-    : typeof value.title === "string"
-      ? value.title.trim()
-      : null;
+  if (value.title != null && typeof value.title !== "string") {
+    throw new ApiInputError("INVALID_PROJECT_TITLE");
+  }
+  const title = typeof value.title === "string" ? value.title.trim() : null;
   if (title !== null && (title.length === 0 || title.length > 200)) {
     throw new ApiInputError("INVALID_PROJECT_TITLE");
   }
 
+  if (value.currencyCode != null && typeof value.currencyCode !== "string") {
+    throw new ApiInputError("INVALID_CURRENCY");
+  }
   const currencyCode = typeof value.currencyCode === "string"
     ? value.currencyCode.trim().toUpperCase()
     : "CZK";
@@ -329,16 +343,21 @@ export async function revokeOwnerCapability(
 }
 
 export async function parseShareOptions(request: Request): Promise<number> {
-  if (!request.headers.get("content-length") && request.body === null) {
+  const declaredLength = request.headers.get("content-length");
+  if (request.body === null && (declaredLength === null || /^0+$/.test(declaredLength))) {
     return DEFAULT_SHARE_DAYS;
   }
-  const body = await boundedJsonBody(request);
-  if (body == null) return DEFAULT_SHARE_DAYS;
+  const body = await boundedJsonBody(request, BODY_LIMIT_BYTES.share);
+  if (body == null) throw new ApiInputError("INVALID_SHARE_OPTIONS");
   if (typeof body !== "object" || Array.isArray(body)) {
     throw new ApiInputError("INVALID_SHARE_OPTIONS");
   }
-  const days = (body as Record<string, unknown>).expiresInDays;
-  if (days == null) return DEFAULT_SHARE_DAYS;
+  const value = body as Record<string, unknown>;
+  if (Object.keys(value).some((key) => key !== "expiresInDays")) {
+    throw new ApiInputError("UNKNOWN_SHARE_FIELD");
+  }
+  if (!("expiresInDays" in value)) return DEFAULT_SHARE_DAYS;
+  const days = value.expiresInDays;
   if (
     typeof days !== "number"
     || !Number.isSafeInteger(days)
@@ -350,15 +369,10 @@ export async function parseShareOptions(request: Request): Promise<number> {
   return days;
 }
 
-async function boundedJsonBody(request: Request): Promise<unknown> {
-  const declared = request.headers.get("content-length");
-  if (declared && Number(declared) > MAX_BODY_BYTES) {
-    throw new ApiInputError("REQUEST_TOO_LARGE", 413);
-  }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
-    throw new ApiInputError("REQUEST_TOO_LARGE", 413);
-  }
+async function boundedJsonBody(request: Request, maxBytes: number): Promise<unknown> {
+  const text = await readBoundedBody(request, maxBytes,
+    () => new ApiInputError("REQUEST_TOO_LARGE", 413),
+    () => new ApiInputError("REQUEST_TIMEOUT", 408));
   if (!text.trim()) return null;
   try {
     return JSON.parse(text);

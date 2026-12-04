@@ -35,6 +35,8 @@ export interface GrantDeadlineDetail {
 export interface GrantFundingScenarioDetail {
   id: string;
   name: string;
+  conditionGroupId: string | null;
+  instrumentType: "GRANT" | "LOAN" | "GUARANTEE" | "EQUITY" | "MIXED" | "OTHER";
   currencyCode: string;
   supportRateMinBps: number | null;
   supportRateMaxBps: number | null;
@@ -107,6 +109,7 @@ export interface GrantDetailResponse {
   applicationUrl: string | null;
   officialDetailUrl: string | null;
   currencyCode: string | null;
+  fundingInstrumentType: GrantFundingScenarioDetail["instrumentType"];
   provider: GrantProviderDetail;
   programme: GrantProgrammeDetail;
   sources: GrantSourceRef[];
@@ -140,6 +143,7 @@ interface BaseRow {
   application_url: string | null;
   official_detail_url: string | null;
   currency_code: string | null;
+  funding_instrument_type: GrantFundingScenarioDetail["instrumentType"];
   programme_id: string;
   programme_name: string;
   funding_origin: string;
@@ -171,6 +175,8 @@ interface DeadlineRow {
 interface FundingRow {
   id: string;
   name: string;
+  condition_group_id: string | null;
+  instrument_type: GrantFundingScenarioDetail["instrumentType"];
   currency_code: string;
   support_rate_min_bps: number | null;
   support_rate_max_bps: number | null;
@@ -278,6 +284,7 @@ export async function getGrantDetail(
         v.application_url,
         v.official_detail_url,
         v.currency_code,
+        v.funding_instrument_type,
         pr.id AS programme_id,
         pr.name AS programme_name,
         pr.funding_origin,
@@ -288,7 +295,7 @@ export async function getGrantDetail(
         p.official_url AS provider_official_url
       FROM grant_calls g
       JOIN grant_call_versions v
-        ON v.id = g.current_version_id
+        ON v.id = g.current_version_id AND v.grant_call_id = g.id
       JOIN programmes pr
         ON pr.id = g.programme_id
       JOIN providers p
@@ -322,7 +329,7 @@ export async function getGrantDetail(
         FROM source_records sr
         JOIN source_registry s ON s.id = sr.source_id
         WHERE sr.grant_call_id = ?
-        ORDER BY sr.last_seen_at DESC, s.code ASC
+        ORDER BY julianday(sr.last_seen_at) DESC, sr.last_seen_at DESC, s.code ASC
         LIMIT 20
       `,
       grantCallId,
@@ -342,7 +349,7 @@ export async function getGrantDetail(
       db,
       `
         SELECT
-          id, name, currency_code,
+          id, name, condition_group_id, instrument_type, currency_code,
           support_rate_min_bps, support_rate_max_bps,
           grant_amount_min_minor, grant_amount_max_minor,
           project_cost_min_minor, project_cost_max_minor,
@@ -388,7 +395,8 @@ export async function getGrantDetail(
           ON dv.id = fe.document_version_id
         JOIN source_documents sd
           ON sd.id = dv.source_document_id
-        WHERE fe.entity_id IN (?, ?)
+        WHERE (fe.entity_type = 'GRANT_CALL_VERSION' AND fe.entity_id = ?)
+           OR (fe.entity_type = 'GRANT_CALL' AND fe.entity_id = ?)
         ORDER BY fe.created_at DESC, fe.id ASC
         LIMIT 100
       `,
@@ -416,10 +424,11 @@ export async function getGrantDetail(
           verification_status, submission_close_at
         FROM grant_call_versions
         WHERE grant_call_id = ?
-        ORDER BY version_number DESC
+        ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, version_number DESC
         LIMIT 20
       `,
       grantCallId,
+      base.version_id,
     ),
   ]);
 
@@ -433,22 +442,34 @@ export async function getGrantDetail(
     evidenceId: row.evidence_id,
   }));
 
-  // GrantCallVersion carries submission dates even when a source connector has
-  // not yet normalized them into grant_deadlines. Expose them explicitly
-  // instead of hiding known source data.
-  if (
-    deadlines.length === 0
-    && (base.submission_open_at !== null || base.submission_close_at !== null)
-  ) {
-    deadlines.push({
-      id: `${base.version_id}:submission-window`,
-      type: "APPLICATION_WINDOW",
-      startsAt: base.submission_open_at,
-      endsAt: base.submission_close_at,
-      timezone: "UTC",
-      description: null,
-      evidenceId: null,
-    });
+  // A normalized application window owns both boundaries. Separate normalized
+  // opening/closing rows own only their respective boundary; preserve the other
+  // version date without inventing evidence or duplicating a normalized row.
+  const applicationTypes = new Set(deadlines.map((deadline) => deadline.type));
+  if (!applicationTypes.has("APPLICATION_WINDOW")) {
+    const hasOpen = applicationTypes.has("APPLICATION_OPEN");
+    const hasClose = applicationTypes.has("APPLICATION_CLOSE");
+    if (!hasOpen && !hasClose && (base.submission_open_at !== null || base.submission_close_at !== null)) {
+      deadlines.push({
+        id: `${base.version_id}:submission-window`, type: "APPLICATION_WINDOW",
+        startsAt: base.submission_open_at, endsAt: base.submission_close_at,
+        timezone: null, description: null, evidenceId: null,
+      });
+    } else if (hasClose && !hasOpen && base.submission_open_at !== null) {
+      deadlines.push({
+        id: `${base.version_id}:submission-open`, type: "APPLICATION_OPEN",
+        startsAt: base.submission_open_at, endsAt: null, timezone: null,
+        description: "Zahájení ze souhrnu zachycené verze; samostatný doklad není připojen.",
+        evidenceId: null,
+      });
+    } else if (hasOpen && !hasClose && base.submission_close_at !== null) {
+      deadlines.push({
+        id: `${base.version_id}:submission-close`, type: "APPLICATION_CLOSE",
+        startsAt: null, endsAt: base.submission_close_at, timezone: null,
+        description: "Ukončení ze souhrnu zachycené verze; samostatný doklad není připojen.",
+        evidenceId: null,
+      });
+    }
   }
 
   return {
@@ -468,6 +489,7 @@ export async function getGrantDetail(
     applicationUrl: base.application_url,
     officialDetailUrl: base.official_detail_url,
     currencyCode: base.currency_code,
+    fundingInstrumentType: base.funding_instrument_type,
     provider: {
       id: base.provider_id,
       name: base.provider_name,
@@ -491,6 +513,8 @@ export async function getGrantDetail(
     fundingScenarios: fundingRows.map((row) => ({
       id: row.id,
       name: row.name,
+      conditionGroupId: row.condition_group_id,
+      instrumentType: row.instrument_type,
       currencyCode: row.currency_code,
       supportRateMinBps: row.support_rate_min_bps,
       supportRateMaxBps: row.support_rate_max_bps,

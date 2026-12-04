@@ -88,8 +88,7 @@
 - **RAW-first:** ano.
 - **Status safety:** stav je odvozen z explicitních termínů „Žádosti od/do“; zmizení z indexu není CLOSED/CANCELLED.
 - **Finance:** částky se převádějí do integer minor units.
-- **Ingest:** `scripts/local_ingest_plzensky.py` + `PlzenskyGrantNormalizer`; celková obnova je v `scripts/local_refresh_data.mjs`.
-- **Aplikace lokálního D1:** `scripts/local_apply_import.py` proveďte SQL jednou transakcí; selhání fetch nezveřejní SQL a selhání aplikace zruší transakci.
+- **Ingest:** `scripts/local_ingest_plzensky.py` + `PlzenskyGrantNormalizer`, publikace přes `publish_grants_to_local_d1`; celková obnova je v `scripts/local_refresh_data.mjs`.
 - **Live smoke:** `scripts/smoke_plzensky_connector.py`.
 
 

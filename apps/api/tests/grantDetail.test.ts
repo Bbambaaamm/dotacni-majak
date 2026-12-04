@@ -81,11 +81,12 @@ describe("grant detail query", () => {
             status: "OPEN",
             verification_status: "PARTIALLY_VERIFIED",
             published_at: "2026-01-01T00:00:00Z",
-            submission_open_at: "2026-01-15T00:00:00Z",
-            submission_close_at: "2026-10-31T23:59:59Z",
+            submission_open_at: "2026-01-15",
+            submission_close_at: "2026-10-31T23:59:59+02:00",
             application_url: null,
             official_detail_url: "https://nsa.gov.cz/dotace/regiony-2026/",
             currency_code: "CZK",
+            funding_instrument_type: "LOAN",
             programme_id: "programme:nsa:investment",
             programme_name: "NSA — Investiční výzvy",
             funding_origin: "CZ_NATIONAL",
@@ -106,18 +107,36 @@ describe("grant detail query", () => {
           }];
         }
         if (mode === "all" && query.includes("FROM grant_deadlines")) return [];
-        if (mode === "all" && query.includes("FROM funding_scenarios")) return [];
+        if (mode === "all" && query.includes("FROM funding_scenarios")) {
+          expect(query).toContain("instrument_type");
+          expect(query).toContain("condition_group_id");
+          return [{
+            id: "scenario-loan", name: "Zvýhodněný úvěr", condition_group_id: "group:nsa:loan",
+            instrument_type: "LOAN",
+            currency_code: "CZK", support_rate_min_bps: null, support_rate_max_bps: 7000,
+            grant_amount_min_minor: null, grant_amount_max_minor: 10000000,
+            project_cost_min_minor: null, project_cost_max_minor: null,
+            payment_mode: null, vat_rule: null, advance_payment_allowed: null, evidence_id: null,
+          }];
+        }
         if (mode === "all" && query.includes("FROM grant_requirements")) return [];
-        if (mode === "all" && query.includes("FROM field_evidence")) return [];
+        if (mode === "all" && query.includes("FROM field_evidence")) {
+          expect(query).toContain("fe.entity_type = 'GRANT_CALL_VERSION' AND fe.entity_id = ?");
+          expect(query).toContain("fe.entity_type = 'GRANT_CALL' AND fe.entity_id = ?");
+          expect(values).toEqual(["version:nsa:16-2026:v1", "grant:nsa:16-2026"]);
+          return [];
+        }
         if (mode === "all" && query.includes("FROM change_events")) return [];
         if (mode === "all" && query.includes("FROM grant_call_versions")) {
+          expect(query).toContain("CASE WHEN id = ? THEN 0 ELSE 1 END");
+          expect(values).toEqual(["grant:nsa:16-2026", "version:nsa:16-2026:v1"]);
           return [{
             id: "version:nsa:16-2026:v1",
             version_number: 1,
             captured_at: "2026-09-24T00:00:00Z",
             status: "OPEN",
             verification_status: "PARTIALLY_VERIFIED",
-            submission_close_at: "2026-10-31T23:59:59Z",
+            submission_close_at: "2026-10-31T23:59:59+02:00",
           }];
         }
         return [];
@@ -127,15 +146,21 @@ describe("grant detail query", () => {
 
     expect(detail).not.toBeNull();
     expect(detail?.provider.name).toBe("Národní sportovní agentura");
+    expect(detail?.fundingInstrumentType).toBe("LOAN");
+    expect(detail?.fundingScenarios[0]).toMatchObject({
+      id: "scenario-loan", instrumentType: "LOAN", grantAmountMaxMinor: 10000000,
+      conditionGroupId: "group:nsa:loan",
+    });
     expect(detail?.deadlines).toEqual([
       expect.objectContaining({
         type: "APPLICATION_WINDOW",
-        startsAt: "2026-01-15T00:00:00Z",
-        endsAt: "2026-10-31T23:59:59Z",
+        startsAt: "2026-01-15",
+        endsAt: "2026-10-31T23:59:59+02:00",
+        timezone: null,
       }),
     ]);
     expect(detail?.availability).toEqual({
-      funding: "UNKNOWN",
+      funding: "AVAILABLE",
       requirements: "UNKNOWN",
       evidence: "SOURCE_ONLY",
     });

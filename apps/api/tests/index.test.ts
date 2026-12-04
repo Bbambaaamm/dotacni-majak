@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   D1PreparedStatementLike,
@@ -6,7 +6,7 @@ import type {
   Env,
 } from "../src/env";
 import { handleRequest } from "../src/index";
-import { hashOwnerToken } from "../src/projectAccess";
+import { hashOwnerToken, parseProjectInput } from "../src/projectAccess";
 import { hashShareToken } from "../src/share";
 
 type DbResolver = (
@@ -100,7 +100,7 @@ describe("api worker", () => {
     const response = await handleRequest(
       new Request("https://example.test/search?intent=koupali%C5%A1t%C4%9B"),
       env(null, (query, values, mode) => {
-        if (mode === "first" && query.includes("COUNT(*) AS count")) {
+        if (mode === "first" && query.includes("SELECT EXISTS (")) {
           return { count: 1 };
         }
         if (mode === "all" && query.includes("grant_search_fts")) {
@@ -135,6 +135,100 @@ describe("api worker", () => {
     expect(body.results[0]?.title).toBe("Modernizace sportovní infrastruktury");
     expect(body.results[0]?.matchKind).toBe("DIRECT");
     expect(body.expandedTerms).toContain("Sportovní infrastruktura");
+  });
+
+  it("rejects malformed search pagination inputs at the HTTP boundary", async () => {
+    for (const [query, error] of [
+      ["intent=test&limit=51", "INVALID_LIMIT"],
+      ["intent=test&limit=2.5", "INVALID_LIMIT"],
+      ["intent=test&limit=20oops", "INVALID_LIMIT"],
+      ["intent=test&cursor=garbage", "INVALID_CURSOR"],
+      ["intent=test&status=CLOSED", "INVALID_STATUS"],
+      ["intent=test&status=ALL", "INVALID_STATUS"],
+      ["intent=test&status=", "INVALID_STATUS"],
+      ["intent=test&status=OPEN&status=PLANNED", "INVALID_STATUS"],
+      ["intent=test&deadline=ALL", "INVALID_DEADLINE"],
+      ["intent=test&deadline=", "INVALID_DEADLINE"],
+      ["intent=test&deadline=KNOWN&deadline=UNKNOWN", "INVALID_DEADLINE"],
+      ["intent=test&provider=", "INVALID_PROVIDER"],
+      ["intent=test&provider=A&provider=B", "INVALID_PROVIDER"],
+      ["intent=test&provider=%20A", "INVALID_PROVIDER"],
+      ["intent=test&instrument=", "INVALID_INSTRUMENT"],
+      ["intent=test&instrument=ALL", "INVALID_INSTRUMENT"],
+      ["intent=test&instrument=loan", "INVALID_INSTRUMENT"],
+      ["intent=test&instrument=LOAN&instrument=GRANT", "INVALID_INSTRUMENT"],
+      ["intent=test&projectBudgetCzk=", "INVALID_PROJECT_BUDGET"],
+      ["intent=test&projectBudgetCzk=1.5", "INVALID_PROJECT_BUDGET"],
+      ["intent=test&projectBudgetCzk=150&projectBudgetCzk=200", "INVALID_PROJECT_BUDGET"],
+      ["intent=test&closesBy=", "INVALID_CLOSES_BY"],
+      ["intent=test&closesBy=2027-02-29", "INVALID_CLOSES_BY"],
+      ["intent=test&closesBy=2027-04-01&closesBy=2027-05-01", "INVALID_CLOSES_BY"],
+      ["intent=test&closesFrom=", "INVALID_CLOSES_FROM"],
+      ["intent=test&closesFrom=2027-02-29", "INVALID_CLOSES_FROM"],
+      ["intent=test&closesFrom=2027-05-01T00%3A00%3A00Z", "INVALID_CLOSES_FROM"],
+      ["intent=test&closesFrom=2027-04-01&closesFrom=2027-05-01", "INVALID_CLOSES_FROM"],
+      ["intent=test&closesFrom=2027-05-01&closesBy=2027-04-30", "INVALID_DEADLINE_RANGE"],
+    ]) {
+      const response = await handleRequest(new Request(`https://example.test/search?${query}`), env());
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+  });
+
+  it("rejects repeated instrument before D1 is touched", async () => {
+    const response = await handleRequest(
+      new Request("https://example.test/search?intent=test&instrument=LOAN&instrument=GRANT"),
+      env(null, () => { throw new Error("D1 reached"); }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "INVALID_INSTRUMENT" });
+  });
+
+  it("rejects repeated search intent, limit and cursor before D1, even when values agree", async () => {
+    for (const [query, error] of [
+      ["intent=one&intent=two", "INVALID_INTENT"],
+      ["intent=one&intent=one", "INVALID_INTENT"],
+      ["intent=test&limit=1&limit=2", "INVALID_LIMIT"],
+      ["intent=test&limit=1&limit=1", "INVALID_LIMIT"],
+      ["intent=test&cursor=one&cursor=two", "INVALID_CURSOR"],
+      ["intent=test&cursor=one&cursor=one", "INVALID_CURSOR"],
+    ]) {
+      const response = await handleRequest(new Request(`https://example.test/search?${query}`),
+        env(null, () => { throw new Error("D1 reached"); }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+  });
+
+  it("bounds GET and HEAD search query strings before D1 without echoing input", async () => {
+    const oversized = `intent=test&${"unknown=x&".repeat(2000)}`;
+    expect(oversized.length).toBeGreaterThan(16 * 1024);
+    for (const method of ["GET", "HEAD"]) {
+      const response = await handleRequest(new Request(`https://example.test/search?${oversized}`, { method }),
+        env(null, () => { throw new Error("D1 reached"); }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "QUERY_TOO_LONG" });
+    }
+  });
+
+  it("accepts a large encoded search query within the 16 KiB cap", async () => {
+    const intent = "ž".repeat(500);
+    const base = new URL(`https://example.test/search?intent=${encodeURIComponent(intent)}&unused=`);
+    base.searchParams.set("unused", "x".repeat(16 * 1024 - 1 - (base.search.length - 1)));
+    expect(base.search.length - 1).toBe(16 * 1024 - 1);
+    const response = await handleRequest(new Request(base), env(null, (query, _values, mode) => {
+      if (mode === "first" && query.includes("SELECT EXISTS (")) return { count: 0 };
+      throw new Error("Unexpected D1 query");
+    }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ intent, results: [], indexState: "EMPTY" });
+  });
+
+  it("fails closed when search D1 is unavailable", async () => {
+    const response = await handleRequest(new Request("https://example.test/search?intent=test"),
+      env(null, () => { throw new Error("D1 unavailable"); }));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "SEARCH_UNAVAILABLE" });
   });
 
   it("returns current dynamic grant detail from D1", async () => {
@@ -247,6 +341,54 @@ describe("api worker", () => {
     expect(queries[2]).toContain("project_owner_audit_events");
   });
 
+  it("rejects malformed and unknown project fields before D1 without echoing input", async () => {
+    const prepare = vi.fn(() => { throw new Error("D1 reached"); });
+    const batch = vi.fn(() => { throw new Error("D1 reached"); });
+    const noDbEnv = { ...env(), DB: { prepare, batch } } as unknown as Env;
+    const cases: Array<[string, string]> = [
+      ['{"naturalLanguageIntent":', "INVALID_JSON"],
+      [JSON.stringify({ naturalLanguageIntent: "Test", unexpectedSecret: "do-not-echo" }), "UNKNOWN_PROJECT_FIELD"],
+      [JSON.stringify({ naturalLanguageIntent: "Test", title: 7 }), "INVALID_PROJECT_TITLE"],
+      [JSON.stringify({ naturalLanguageIntent: "Test", currencyCode: false }), "INVALID_CURRENCY"],
+      [JSON.stringify({ naturalLanguageIntent: "Test", plannedStart: 123 }), "INVALID_PLANNED_START"],
+      [JSON.stringify({ naturalLanguageIntent: "Test", plannedEnd: [] }), "INVALID_PLANNED_END"],
+    ];
+    for (const [body, error] of cases) {
+      const response = await handleRequest(new Request("https://example.test/projects", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }), noDbEnv);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+    expect(prepare).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it("keeps omitted and null project defaults", async () => {
+    for (const optional of [{}, {
+      title: null,
+      currencyCode: null,
+      estimatedTotalBudgetMinor: null,
+      plannedStart: null,
+      plannedEnd: null,
+    }]) {
+      const input = await parseProjectInput(new Request("https://example.test/projects", {
+        method: "POST",
+        body: JSON.stringify({ naturalLanguageIntent: "  Test project  ", ...optional }),
+      }));
+      expect(input).toEqual({
+        title: null,
+        naturalLanguageIntent: "Test project",
+        currencyCode: "CZK",
+        estimatedTotalBudgetMinor: null,
+        plannedStart: null,
+        plannedEnd: null,
+      });
+    }
+  });
+
   it("creates an owner-protected project watch through the API", async () => {
     const projectId = "prj_" + "a".repeat(32);
     const owner = "W".repeat(43);
@@ -306,6 +448,22 @@ describe("api worker", () => {
     });
   });
 
+  it("rejects unknown watch fields before D1 access without echoing them", async () => {
+    const projectId = "prj_" + "a".repeat(32);
+    const owner = "W".repeat(43);
+    const prepare = vi.fn(() => { throw new Error("D1 reached"); });
+    const batch = vi.fn(() => { throw new Error("D1 reached"); });
+    const response = await handleRequest(new Request(`https://example.test/projects/${projectId}/watch`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${owner}` },
+      body: JSON.stringify({ enabled: false, unexpectedSecret: "private" }),
+    }), { ...env(), DB: { prepare, batch } });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "UNKNOWN_WATCH_FIELD" });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
   it("creates a read-only share only with matching owner capability", async () => {
     const projectId = "prj_" + "a".repeat(32);
     const owner = "B".repeat(43);
@@ -358,6 +516,45 @@ describe("api worker", () => {
     );
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "OWNER_CAPABILITY_INVALID" });
+  });
+
+  it("rejects unknown share fields and null expiry before D1 access", async () => {
+    const projectId = "prj_" + "a".repeat(32);
+    const owner = "B".repeat(43);
+    const prepare = vi.fn(() => { throw new Error("D1 reached"); });
+    const batch = vi.fn(() => { throw new Error("D1 reached"); });
+    for (const [body, error] of [
+      [{ expiresInDays: 30, unexpectedSecret: "private" }, "UNKNOWN_SHARE_FIELD"],
+      [{ expiresInDays: null }, "INVALID_SHARE_EXPIRY"],
+    ] as const) {
+      const response = await handleRequest(new Request(`https://example.test/projects/${projectId}/shares`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${owner}` },
+        body: JSON.stringify(body),
+      }), { ...env(), DB: { prepare, batch } });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+    expect(prepare).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
+  });
+
+  it("rejects supplied null or blank share options before D1 access", async () => {
+    const projectId = "prj_" + "a".repeat(32);
+    const owner = "B".repeat(43);
+    const prepare = vi.fn(() => { throw new Error("D1 reached"); });
+    const batch = vi.fn(() => { throw new Error("D1 reached"); });
+    for (const body of ["null", "", "   \n\t"]) {
+      const response = await handleRequest(new Request(`https://example.test/projects/${projectId}/shares`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${owner}` },
+        body,
+      }), { ...env(), DB: { prepare, batch } });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "INVALID_SHARE_OPTIONS" });
+    }
+    expect(prepare).not.toHaveBeenCalled();
+    expect(batch).not.toHaveBeenCalled();
   });
 
   it("share revocation is idempotent and non-disclosing", async () => {

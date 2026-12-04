@@ -1,4 +1,6 @@
 import type { Env } from "./env";
+import { readBoundedBody } from "./boundedBody";
+import { BODY_LIMIT_BYTES } from "./bodyPolicy";
 import {
   ApiInputError,
   bearerToken,
@@ -13,6 +15,14 @@ import {
 import { resolvePublicProjectShare } from "./share";
 import { getGrantDetail, grantCallIdFromPath } from "./grantDetail";
 import {
+  deleteApplicantProfile,
+  getApplicantProfile,
+  isApplicantProfileRefreshRoute,
+  isApplicantProfileRoute,
+  parseApplicantProfileInput,
+  upsertApplicantProfile,
+} from "./applicantProfile";
+import {
   deleteProjectWatch,
   enableProjectWatch,
   getProjectWatch,
@@ -21,6 +31,11 @@ import {
   setProjectWatchEnabled,
 } from "./watchAccess";
 import { SearchInputError, searchGrants } from "./search";
+import { notificationsProjectId, projectNotifications } from "./notifications";
+import { authorizeProjectWorkspace, createWorkspace, listWorkspaces, readWorkspace, updateWorkspaceTask, workspacePath } from "./workspaceAccess";
+import { eligibilityPath, evaluateGrant } from "./eligibility";
+
+const MAX_SEARCH_QUERY_LENGTH = 16 * 1024;
 
 function json(body: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
@@ -46,7 +61,87 @@ function projectOwnerPath(pathname: string): { projectId: string; action: "rotat
   return match ? { projectId: match[1], action: match[2] as "rotate" | "revoke" } : null;
 }
 
+async function workspaceBody(request: Request): Promise<Record<string, unknown>> {
+  const text = await readBoundedBody(request, BODY_LIMIT_BYTES.workspace,
+    () => new ApiInputError("REQUEST_TOO_LARGE", 413),
+    () => new ApiInputError("REQUEST_TIMEOUT", 408));
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { throw new ApiInputError("INVALID_JSON"); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiInputError("INVALID_WORKSPACE_INPUT");
+  return body as Record<string, unknown>;
+}
+
+// Module scope is one Worker isolate, not a shared or distributed limit.
+const MAX_IN_FLIGHT_REQUESTS = 16;
+const MAX_IN_FLIGHT_READY_REQUESTS = 2;
+let inFlightRequests = 0;
+let inFlightReadyRequests = 0;
+const OVERLOAD_LOG_INTERVAL_MS = 60_000;
+type AdmissionLane = "ordinary" | "ready";
+const overloadLogState: Record<AdmissionLane, { lastAttemptAt: number | null; rejectedSinceLast: number }> = {
+  ordinary: { lastAttemptAt: null, rejectedSinceLast: 0 },
+  ready: { lastAttemptAt: null, rejectedSinceLast: 0 },
+};
+
+function overloadedResponse(): Response {
+  return json({ error: "API_OVERLOADED" }, {
+    status: 503,
+    headers: { "retry-after": "1" },
+  });
+}
+
+function observeOverload(lane: AdmissionLane, occupancy: number, cap: number): void {
+  const state = overloadLogState[lane];
+  state.rejectedSinceLast = Math.min(Number.MAX_SAFE_INTEGER, state.rejectedSinceLast + 1);
+  try {
+    const now = Date.now();
+    if (!Number.isFinite(now)) return;
+    if (state.lastAttemptAt !== null && now < state.lastAttemptAt) {
+      state.lastAttemptAt = now;
+      return;
+    }
+    if (state.lastAttemptAt !== null && now - state.lastAttemptAt < OVERLOAD_LOG_INTERVAL_MS) return;
+    const rejectedSinceLast = state.rejectedSinceLast;
+    state.lastAttemptAt = now;
+    console.warn({ event: "api_admission_overload", lane, occupancy, cap, rejectedSinceLast });
+    state.rejectedSinceLast = 0;
+  } catch {
+    // Keep the count for a later attempt; logging must not change admission responses or slots.
+  }
+}
+
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
+  const pathname = new URL(request.url).pathname;
+  if (request.method === "GET" || request.method === "HEAD") {
+    if (pathname === "/health") return routeRequest(request, env);
+    if (pathname === "/ready") {
+      if (inFlightReadyRequests >= MAX_IN_FLIGHT_READY_REQUESTS) {
+        observeOverload("ready", inFlightReadyRequests, MAX_IN_FLIGHT_READY_REQUESTS);
+        return overloadedResponse();
+      }
+      inFlightReadyRequests += 1;
+      try {
+        return await routeRequest(request, env);
+      } finally {
+        inFlightReadyRequests -= 1;
+      }
+    }
+  }
+
+  if (inFlightRequests >= MAX_IN_FLIGHT_REQUESTS) {
+    observeOverload("ordinary", inFlightRequests, MAX_IN_FLIGHT_REQUESTS);
+    return overloadedResponse();
+  }
+
+  inFlightRequests += 1;
+  try {
+    return await routeRequest(request, env);
+  } finally {
+    inFlightRequests -= 1;
+  }
+}
+
+async function routeRequest(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
 
   try {
@@ -84,12 +179,35 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
     if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/search") {
       try {
+        if (url.search.length > 0 && url.search.length - 1 > MAX_SEARCH_QUERY_LENGTH) {
+          throw new SearchInputError("QUERY_TOO_LONG", 400);
+        }
+        if (url.searchParams.getAll("intent").length > 1) throw new SearchInputError("INVALID_INTENT", 400);
+        if (url.searchParams.getAll("limit").length > 1) throw new SearchInputError("INVALID_LIMIT", 400);
+        if (url.searchParams.getAll("cursor").length > 1) throw new SearchInputError("INVALID_CURSOR", 400);
+        if (url.searchParams.getAll("status").length > 1) throw new SearchInputError("INVALID_STATUS", 400);
+        if (url.searchParams.getAll("deadline").length > 1) throw new SearchInputError("INVALID_DEADLINE", 400);
+        if (url.searchParams.getAll("provider").length > 1) throw new SearchInputError("INVALID_PROVIDER", 400);
+        if (url.searchParams.getAll("closesBy").length > 1) throw new SearchInputError("INVALID_CLOSES_BY", 400);
+        if (url.searchParams.getAll("closesFrom").length > 1) throw new SearchInputError("INVALID_CLOSES_FROM", 400);
+        if (url.searchParams.getAll("sort").length > 1) throw new SearchInputError("INVALID_SORT", 400);
+        if (url.searchParams.getAll("instrument").length > 1) throw new SearchInputError("INVALID_INSTRUMENT", 400);
+        if (url.searchParams.getAll("projectBudgetCzk").length > 1) throw new SearchInputError("INVALID_PROJECT_BUDGET", 400);
         const limitRaw = url.searchParams.get("limit");
-        const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 20;
+        const limit = limitRaw === null ? 20 : Number(limitRaw);
         const result = await searchGrants(
           env.DB,
           url.searchParams.get("intent"),
-          Number.isFinite(limit) ? limit : 20,
+          limit,
+          url.searchParams.get("cursor"),
+          url.searchParams.get("status"),
+          url.searchParams.get("deadline"),
+          url.searchParams.get("provider"),
+          url.searchParams.get("closesBy"),
+          url.searchParams.get("sort"),
+          url.searchParams.get("closesFrom"),
+          url.searchParams.get("instrument"),
+          url.searchParams.get("projectBudgetCzk"),
         );
         return json(result, { status: 200 });
       } catch (error) {
@@ -101,6 +219,15 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
           { status: 503 },
         );
       }
+    }
+
+    const eligibilityGrantId = eligibilityPath(url.pathname);
+    if (eligibilityGrantId !== null && (request.method === "GET" || request.method === "HEAD")) {
+      const token = bearerToken(request);
+      if (!token) return json({ error: "OWNER_CAPABILITY_INVALID" }, { status: 404 });
+      const result = await evaluateGrant(env, token, eligibilityGrantId);
+      if (!result) return json({ error: "GRANT_NOT_FOUND" }, { status: 404 });
+      return json(result, { headers: { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow" } });
     }
 
     const grantCallId = grantCallIdFromPath(url.pathname);
@@ -142,7 +269,39 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       );
     }
 
+    const workspaceRoute = workspacePath(url.pathname);
+    if (workspaceRoute) {
+      const token = bearerToken(request);
+      if (!token) return json({ error: "OWNER_CAPABILITY_INVALID" }, { status: 404 });
+      const { projectId, workspaceId, taskId } = workspaceRoute;
+      if (!workspaceId && request.method === "POST") {
+        await authorizeProjectWorkspace(projectId, token, env);
+        const body = await workspaceBody(request);
+        if (typeof body.grantCallId !== "string") throw new ApiInputError("INVALID_GRANT_CALL");
+        return json(await createWorkspace(projectId, token, body.grantCallId, env), { status: 201 });
+      }
+      if (!workspaceId && (request.method === "GET" || request.method === "HEAD")) {
+        return json(await listWorkspaces(projectId, token, env));
+      }
+      if (workspaceId && !taskId && (request.method === "GET" || request.method === "HEAD")) {
+        return json(await readWorkspace(projectId, token, workspaceId, env));
+      }
+      if (workspaceId && taskId && request.method === "PATCH") {
+        await authorizeProjectWorkspace(projectId, token, env);
+        const body = await workspaceBody(request);
+        if (typeof body.status !== "string") throw new ApiInputError("INVALID_TASK_STATUS");
+        return json(await updateWorkspaceTask(projectId, token, workspaceId, taskId, body.status, env));
+      }
+      return json({ error: "METHOD_NOT_ALLOWED" }, { status: 405 });
+    }
+
     const watchProjectId = projectWatchPath(url.pathname);
+    const notificationProjectId = notificationsProjectId(url.pathname);
+    if (notificationProjectId && (request.method === "GET" || request.method === "HEAD")) {
+      const owner = bearerToken(request);
+      if (!owner) return json({ error: "OWNER_CAPABILITY_INVALID" }, { status: 404 });
+      return json(await projectNotifications(notificationProjectId, owner, env));
+    }
     if (watchProjectId) {
       const owner = bearerToken(request);
       if (!owner) {
@@ -232,6 +391,67 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
         status: 204,
         headers: { "cache-control": "no-store" },
       });
+    }
+
+    // --- Applicant Profile CRUD (local-first local→server sync) ---
+    if (isApplicantProfileRefreshRoute(url.pathname)) {
+      // Read-only endpoint: returns lastResolvedAt for the caller's profile.
+      // Anonymous access is safe — it only exposes a timestamp, not PII.
+      if (request.method === "GET" || request.method === "HEAD") {
+        const token = bearerToken(request);
+        if (!token) {
+          return json({ error: "OWNER_CAPABILITY_INVALID" }, { status: 404 });
+        }
+        try {
+          const profile = await getApplicantProfile(env, token);
+          return json(
+            { lastResolvedAt: profile?.lastResolvedAt ?? null },
+            { status: 200, headers: { "cache-control": "private, no-store" } },
+          );
+        } catch (error) {
+          if (error instanceof ApiInputError) return json({ error: error.code }, { status: error.status });
+          return json({ error: "PROFILE_UNAVAILABLE" }, { status: 503 });
+        }
+      }
+    }
+    if (isApplicantProfileRoute(url.pathname)) {
+      const token = bearerToken(request);
+      if (!token) {
+        return json({ error: "OWNER_CAPABILITY_INVALID" }, { status: 404 });
+      }
+      if (request.method === "GET" || request.method === "HEAD") {
+        try {
+          const profile = await getApplicantProfile(env, token);
+          if (!profile) {
+            return json({ profile: null }, { status: 404 });
+          }
+          return json({ profile }, { status: 200, headers: { "cache-control": "private, no-store" } });
+        } catch (error) {
+          if (error instanceof ApiInputError) return json({ error: error.code }, { status: error.status });
+          return json({ error: "PROFILE_UNAVAILABLE" }, { status: 503 });
+        }
+      }
+      if (request.method === "PUT" || request.method === "POST") {
+        try {
+          const input = await parseApplicantProfileInput(request);
+          const profile = await upsertApplicantProfile(input, env, token);
+          return json({ profile }, { status: 200 });
+        } catch (error) {
+          if (error instanceof ApiInputError) {
+            return json({ error: error.code }, { status: error.status });
+          }
+          return json({ error: "PROFILE_UNAVAILABLE" }, { status: 503 });
+        }
+      }
+      if (request.method === "DELETE") {
+        try {
+          await deleteApplicantProfile(env, token);
+          return json({ deleted: true }, { status: 200 });
+        } catch (error) {
+          if (error instanceof ApiInputError) return json({ error: error.code }, { status: error.status });
+          return json({ error: "PROFILE_UNAVAILABLE" }, { status: 503 });
+        }
+      }
     }
 
     if (["GET", "HEAD", "POST", "PATCH", "DELETE"].includes(request.method)) {

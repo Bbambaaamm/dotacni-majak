@@ -35,9 +35,9 @@ Peníze jsou v RAW fields uloženy jako integer minor units.
 - fixtures + separate live smoke
 
 ## Local refresh
-`scripts/local_ingest_plzensky.py` staže oba gridy a detaily, znormalizuje je a vygeneruje `.local/plzensky-import.sql`. RAW snapshoty jsou v `.local/raw/raw/PLK/...` (6 unikátních snímků: 2 gridy + 4 detaily; k tomu JSON metadata).
+`scripts/local_ingest_plzensky.py` staže oba gridy a detaily, znormalizuje je a publikuje je přes důvěryhodný lokální D1 pipeline (`publish_grants_to_local_d1`). RAW snapshoty jsou v `.local/raw/raw/PLK/...` (6 unikátních snímků: 2 gridy + 4 detaily; k tomu JSON metadata).
 
-Do celkové obnovy je PLK zapsaný v `scripts/local_refresh_data.mjs`. Po úspěšné generaci SQL se import aplikuje do lokálního D1 jednou transakcí přes `scripts/local_apply_import.py`. Selhání fetch/normalizace nevrátí SQL a znamená, že refresh zdroj zachová data z posledního úspěšného běhu; selhání aplikace zruší transakci a katalog zůstane nedotčený.
+Do celkové obnovy je PLK zapsaný v `scripts/local_refresh_data.mjs`. Fetch i publikace jsou jedním důvěryhodným krokem; selhání fetch/normalizace nepublikuje a refresh zachová data z posledního úspěšného běhu. Žádný samostatný SQL ani D1 applier není potřeba.
 
 Normalizace drží:
 - čistý název z `<title>`/discovery (ne první bannerový heading),

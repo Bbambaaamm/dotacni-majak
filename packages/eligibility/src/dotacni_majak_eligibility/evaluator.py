@@ -150,6 +150,12 @@ class ConditionEvaluation:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupEvaluation:
+    group_id: str
+    result: ConditionResult
+    condition_ids: tuple[str, ...]
+
+@dataclass(frozen=True, slots=True)
 class EligibilityEvaluation:
     rule_set_id: str
     status: EligibilityStatus
@@ -158,6 +164,7 @@ class EligibilityEvaluation:
     input_snapshot_hash: str
     evaluated_at: datetime
     engine_version: str = "eligibility-v1"
+    group_results: tuple[GroupEvaluation, ...] = ()
 
     @property
     def counts(self) -> dict[str, int]:
@@ -190,13 +197,15 @@ class EligibilityEvaluator:
     ) -> EligibilityEvaluation:
         at = evaluated_at or datetime.now(timezone.utc)
         condition_results: list[ConditionEvaluation] = []
+        group_results: list[GroupEvaluation] = []
 
         try:
-            self._validate_group(rule_set.root)
-            root_result = self._evaluate_group(
+            self._validate_group(rule_set.root, set())
+            root_result, causes = self._evaluate_group(
                 rule_set.root,
                 values,
                 condition_results,
+                group_results,
             )
         except RuleDefinitionError as exc:
             condition_results.append(
@@ -212,11 +221,14 @@ class EligibilityEvaluator:
                 )
             )
             root_result = ConditionResult.ERROR
+            causes = set()
+            group_results.clear()
 
         status = self._public_status(
             rule_set,
             root_result,
             condition_results,
+            causes,
         )
         return EligibilityEvaluation(
             rule_set_id=rule_set.id,
@@ -226,9 +238,13 @@ class EligibilityEvaluator:
             input_snapshot_hash=_snapshot_hash(values),
             evaluated_at=at,
             engine_version=self.engine_version,
+            group_results=tuple(group_results),
         )
 
-    def _validate_group(self, group: RuleGroup) -> None:
+    def _validate_group(self, group: RuleGroup, seen: set[str]) -> None:
+        if not group.id or group.id in seen:
+            raise RuleDefinitionError(f"empty or duplicate group id {group.id!r}")
+        seen.add(group.id)
         if not group.children:
             raise RuleDefinitionError(f"group {group.id!r} has no children")
         if group.operator is GroupOperator.NOT and len(group.children) != 1:
@@ -237,37 +253,52 @@ class EligibilityEvaluator:
             )
         for child in group.children:
             if isinstance(child, RuleGroup):
-                self._validate_group(child)
+                self._validate_group(child, seen)
 
     def _evaluate_group(
         self,
         group: RuleGroup,
         values: dict[str, Any],
         condition_results: list[ConditionEvaluation],
-    ) -> ConditionResult:
-        results: list[ConditionResult] = []
+        group_results: list[GroupEvaluation],
+    ) -> tuple[ConditionResult, set[str]]:
+        start = len(condition_results)
+        outcomes: list[tuple[ConditionResult, set[str]]] = []
         for child in group.children:
             if isinstance(child, RuleGroup):
-                results.append(
-                    self._evaluate_group(child, values, condition_results)
+                outcomes.append(
+                    self._evaluate_group(child, values, condition_results, group_results)
                 )
                 continue
 
             evaluated = self._evaluate_condition(child, values)
             condition_results.append(evaluated)
-            results.append(
-                evaluated.result
-                if child.blocking
-                else ConditionResult.NOT_APPLICABLE
+            outcomes.append(
+                (evaluated.result, {child.id})
+                if child.blocking else (ConditionResult.NOT_APPLICABLE, set())
             )
 
+        results = [result for result, _ in outcomes]
         if group.operator is GroupOperator.NOT:
-            return _negate(results[0])
-        if group.operator is GroupOperator.AND:
-            return _and(results)
-        if group.operator is GroupOperator.OR:
-            return _or(results)
-        raise RuleDefinitionError(f"unsupported group operator {group.operator}")
+            result = _negate(results[0])
+            cause_result = results[0]
+        elif group.operator is GroupOperator.AND:
+            result = _and(results)
+            cause_result = result
+        elif group.operator is GroupOperator.OR:
+            result = _or(results)
+            cause_result = result
+        else:
+            raise RuleDefinitionError(f"unsupported group operator {group.operator}")
+        group_results.append(GroupEvaluation(
+            group_id=group.id,
+            result=result,
+            condition_ids=tuple(item.condition_id for item in condition_results[start:]),
+        ))
+        return result, set().union(*(
+            causes for child_result, causes in outcomes
+            if child_result is cause_result
+        ))
 
     def _evaluate_condition(
         self,
@@ -460,6 +491,7 @@ class EligibilityEvaluator:
         rule_set: RuleSet,
         root: ConditionResult,
         condition_results: list[ConditionEvaluation],
+        causes: set[str],
     ) -> EligibilityStatus:
         blocking = [item for item in condition_results if item.blocking]
 
@@ -472,7 +504,7 @@ class EligibilityEvaluator:
             failed = [
                 item
                 for item in blocking
-                if item.result is ConditionResult.FAIL
+                if item.condition_id in causes
             ]
             if any(
                 item.verification_status is not VerificationStatus.VERIFIED

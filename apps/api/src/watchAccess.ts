@@ -1,10 +1,11 @@
 import type { Env } from "./env";
+import { readBoundedBody } from "./boundedBody";
+import { BODY_LIMIT_BYTES } from "./bodyPolicy";
 import { ApiInputError, hashOwnerToken } from "./projectAccess";
 
 const PROJECT_ID_RE = /^prj_[a-f0-9]{32}$/;
 const OWNER_TOKEN_RE = /^[A-Za-z0-9_-]{40,128}$/;
 const WATCH_ID_RE = /^wch_[a-f0-9]{32}$/;
-const MAX_BODY_BYTES = 4 * 1024;
 
 export interface ProjectWatchRecord {
   id: string;
@@ -161,14 +162,9 @@ export async function deleteProjectWatch(
 }
 
 export async function parseWatchEnabled(request: Request): Promise<boolean> {
-  const declared = request.headers.get("content-length");
-  if (declared && Number(declared) > MAX_BODY_BYTES) {
-    throw new ApiInputError("REQUEST_TOO_LARGE", 413);
-  }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) {
-    throw new ApiInputError("REQUEST_TOO_LARGE", 413);
-  }
+  const text = await readBoundedBody(request, BODY_LIMIT_BYTES.watch,
+    () => new ApiInputError("REQUEST_TOO_LARGE", 413),
+    () => new ApiInputError("REQUEST_TIMEOUT", 408));
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -178,7 +174,11 @@ export async function parseWatchEnabled(request: Request): Promise<boolean> {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     throw new ApiInputError("INVALID_WATCH_INPUT");
   }
-  const enabled = (body as Record<string, unknown>).enabled;
+  const value = body as Record<string, unknown>;
+  if (Object.keys(value).some((key) => key !== "enabled")) {
+    throw new ApiInputError("UNKNOWN_WATCH_FIELD");
+  }
+  const enabled = value.enabled;
   if (typeof enabled !== "boolean") {
     throw new ApiInputError("INVALID_WATCH_ENABLED");
   }
