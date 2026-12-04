@@ -227,6 +227,98 @@ class DotaceEuGrantNormalizer:
 
 
 @dataclass(frozen=True, slots=True)
+class PlzenskyGrantNormalizer:
+    def programme_identity(self, record: NativeRecord) -> tuple[str, str]:
+        return stable_programme_identity(
+            "plzensky",
+            str(record.raw_fields.get("programme") or "").strip(),
+            "Plzeňský kraj — krajské dotační tituly",
+        )
+
+    def normalize(
+        self,
+        item: DiscoveryItem,
+        record: NativeRecord,
+        captured_at: datetime,
+    ) -> SearchableGrant:
+        programme_id, programme_name = self.programme_identity(record)
+        content_hash = record_content_hash(record)
+        external_id = record.external_id
+        grant_call_id = stable_id("grant", "plzensky", external_id)
+        version_id = stable_id(grant_call_id, "sha", content_hash[:24])
+
+        raw = record.raw_fields
+        purpose = _plain_text(raw.get("supportedActivitiesText"))
+        reason = _plain_text(raw.get("supportReasonText"))
+        applicants = _plain_text(raw.get("eligibleApplicantsText"))
+        total_allocation = raw.get("totalAllocationMinor")
+        max_grant = raw.get("grantAmountMaxMinor")
+
+        finance_parts: list[str] = []
+        if isinstance(total_allocation, int):
+            finance_parts.append(
+                f"Předpokládaný celkový objem: {_format_minor(total_allocation)}"
+            )
+        if isinstance(max_grant, int):
+            finance_parts.append(
+                f"Maximální požadovaná částka: {_format_minor(max_grant)}"
+            )
+        finance = "; ".join(finance_parts)
+
+        summary = " ".join(
+            part for part in (purpose or reason, applicants, finance) if part
+        )
+        supported_activities = " ".join(part for part in (purpose, reason, applicants) if part)
+        keywords = " ".join(
+            part
+            for part in (
+                external_id,
+                programme_name,
+                "Plzeňský kraj",
+                "eDotace",
+                "krajské dotační tituly",
+            )
+            if part
+        )
+
+        return SearchableGrant(
+            source_id="source:plzensky",
+            source_code="PLK",
+            source_name="Plzeňský kraj — eDotace",
+            source_base_url="https://dotace.plzensky-kraj.cz/",
+            adapter_key="plzensky-edotace",
+            retrieval_mode="HTML",
+            source_external_id=external_id,
+            source_url=str(record.detail_url),
+            content_hash=content_hash,
+            provider_id="provider:plzensky",
+            provider_name="Plzeňský kraj",
+            provider_type="REGIONAL",
+            programme_id=programme_id,
+            programme_name=programme_name,
+            funding_origin="CZ_REGION",
+            grant_call_id=grant_call_id,
+            grant_version_id=version_id,
+            canonical_slug=slugify(f"plzensky-{external_id}"),
+            title=(record.native_title or item.title_hint or external_id).strip(),
+            summary=summary[:4000],
+            status=canonical_status(record.native_status),
+            verification_status="PARTIALLY_VERIFIED",
+            captured_at=captured_at.isoformat(),
+            currency_code="CZK",
+            submission_open_at=raw.get("submissionOpenAt"),
+            submission_close_at=raw.get("submissionCloseAt"),
+            supported_activities=supported_activities[:12000],
+            eligible_costs=finance,
+            keywords=keywords,
+        )
+
+
+def _format_minor(value: int) -> str:
+    return f"{value // 100:,}".replace(",", " ") + " Kč"
+
+
+@dataclass(frozen=True, slots=True)
 class EuFundingGrantNormalizer:
     def normalize(
         self,
@@ -310,6 +402,7 @@ class EuFundingGrantNormalizer:
 NORMALIZERS: dict[str, GrantNormalizer] = {
     "NSA": NsaGrantNormalizer(),
     "DOTACEEU": DotaceEuGrantNormalizer(),
+    "PLK": PlzenskyGrantNormalizer(),
     "EU_FT": EuFundingGrantNormalizer(),
 }
 

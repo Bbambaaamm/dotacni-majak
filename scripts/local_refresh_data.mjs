@@ -50,23 +50,14 @@ function detectPython() {
 function applySql(file) {
   return (
     spawn(
-      "npm",
+      venvPython,
       [
-        "--workspace",
-        "@dotacni-majak/api",
-        "exec",
-        "--",
-        "wrangler",
-        "d1",
-        "execute",
-        "dotacni-majak-local",
-        "--local",
+        "scripts/local_apply_import.py",
+        "--sql",
+        `.local/${file}`,
         "--persist-to",
-        "../../.wrangler/local",
-        "--file",
-        `../../.local/${file}`,
+        ".wrangler/local",
       ],
-      { shell: platform === "win32" },
     ).status === 0
   );
 }
@@ -91,6 +82,8 @@ requireSuccess(venvPython, [
   "-e",
   "connectors/nsa",
   "-e",
+  "connectors/plzensky",
+  "-e",
   "connectors/dotaceeu",
   "-e",
   "connectors/eu-funding",
@@ -106,6 +99,12 @@ const sources = [
     code: "NSA",
     command: ["scripts/local_ingest_nsa.py"],
     sql: "nsa-import.sql",
+    coverage: { mode: "full" },
+  },
+  {
+    code: "PLK",
+    command: ["scripts/local_ingest_plzensky.py"],
+    sql: "plzensky-import.sql",
     coverage: { mode: "full" },
   },
   {

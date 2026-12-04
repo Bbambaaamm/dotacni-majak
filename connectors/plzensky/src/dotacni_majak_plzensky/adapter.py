@@ -352,8 +352,18 @@ class PlzenskyAdapter(SourceAdapter):
         )
 
         soup = BeautifulSoup(response.text, "html.parser")
-        heading = soup.find(["h1", "h2", "h3"])
-        title = _clean(heading.get_text(" ", strip=True)) if heading else (item.title_hint or item.external_id)
+        title = item.title_hint
+        title_tag = soup.find("title")
+        if title_tag:
+            page_title = _clean(title_tag.get_text(" ", strip=True))
+            marker = "Dotační titul |"
+            if marker in page_title:
+                title = page_title.split(marker, 1)[1].strip() or item.title_hint
+            elif not title:
+                title = page_title
+        if not title:
+            heading = soup.find(["h1", "h2", "h3"])
+            title = _clean(heading.get_text(" ", strip=True)) if heading else item.external_id
 
         published = _parse_local_datetime(_table_value(soup, ("Zveřejnění",)))
         opens = (
