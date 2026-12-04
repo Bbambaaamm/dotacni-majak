@@ -9,7 +9,7 @@ from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from openpyxl import load_workbook
 
 from dotacni_majak_source_sdk.source_dates import czech_source_date
@@ -133,12 +133,19 @@ def _section_text(soup: BeautifulSoup, heading_text: str) -> str | None:
         if _clean(heading.get_text(" ", strip=True)).casefold() != target:
             continue
         parts: list[str] = []
-        for element in heading.find_all_next():
-            if element is not heading and element.name and re.fullmatch(r"h[1-6]", element.name):
-                break
-            if element.name not in {"p", "li", "tr"}:
+        for element in heading.next_siblings:
+            if isinstance(element, Comment):
                 continue
-            value = _clean(element.get_text(" ", strip=True))
+            if isinstance(element, NavigableString):
+                value = _clean(str(element))
+            elif isinstance(element, Tag):
+                if re.fullmatch(r"h[1-6]", element.name) or element.find(re.compile(r"^h[1-6]$")):
+                    break
+                if element.name in {"script", "style", "noscript"}:
+                    continue
+                value = _clean(element.get_text(" ", strip=True))
+            else:
+                continue
             if value and value not in parts:
                 parts.append(value)
         return "\n".join(parts) or None
@@ -367,7 +374,7 @@ class IropAdapter(SourceAdapter):
         max_concurrency=2,
         requests_per_second=0.5,
         disappearance_confirmation_runs=3,
-        adapter_version="0.1.0",
+        adapter_version="0.1.1",
     )
 
     async def healthcheck(self, ctx: AdapterContext) -> HealthReport:

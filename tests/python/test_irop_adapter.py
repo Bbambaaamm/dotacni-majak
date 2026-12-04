@@ -41,6 +41,9 @@ def listing_page(numbers: list[int], *, more: bool = False) -> str:
 DETAIL = (
     ROOT / "connectors" / "irop" / "fixtures" / "call-120.html"
 ).read_text(encoding="utf-8")
+DETAIL_37 = (
+    ROOT / "connectors" / "irop" / "fixtures" / "call-37.html"
+).read_text(encoding="utf-8")
 
 
 def workbook_bytes() -> bytes:
@@ -111,6 +114,13 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(
                 200,
                 text=DETAIL,
+                headers={"content-type": "text/html; charset=UTF-8"},
+                request=request,
+            )
+        if path.endswith("/37vyzvairop"):
+            return httpx.Response(
+                200,
+                text=DETAIL_37,
                 headers={"content-type": "text/html; charset=UTF-8"},
                 request=request,
             )
@@ -321,6 +331,40 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {artifact.role for artifact in record.artifacts},
             {"CALL_DOCUMENT", "GUIDELINES", "ANNEX"},
+        )
+
+    async def test_bare_text_general_info_is_searchable_and_stops_at_next_heading(self):
+        listing = LISTING.replace(
+            '<a href="/media/calendar/irop.xlsx">',
+            '<a href="/cs/vyzvy-2021-2027/vyzvy/37vyzvairop">'
+            '37. výzva IROP - Základní školy - SC 4.1 (ITI) Otevřená</a>'
+            '<a href="/media/calendar/irop.xlsx">',
+        )
+        with patch(__name__ + ".LISTING", listing), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                adapter = IropAdapter()
+                item = next(
+                    i for i in (await adapter.discover(ctx, None)).items
+                    if i.external_id == "IROP-37"
+                )
+                record = (await adapter.fetch_record(ctx, item)).record
+                grant = ProgrammeNormalizer(adapter).normalize(item, record, ctx.now)
+            finally:
+                await client.aclose()
+
+        self.assertIsNotNone(record)
+        raw_text = record.raw_fields["generalInfoText"]
+        for expected in ("odborných učeben", "nákup vybavení", "integrované územní strategii ITI"):
+            self.assertIn(expected, raw_text)
+            self.assertIn(expected, grant.summary)
+            self.assertIn(expected, grant.supported_activities)
+        self.assertNotIn("38. výzva", raw_text)
+        self.assertNotIn("Nesouvisející aktualita", raw_text)
+        self.assertIsNone(grant.applicant_types_text)
+        self.assertEqual(
+            grant.source_url,
+            "https://irop.gov.cz/cs/vyzvy-2021-2027/vyzvy/37vyzvairop",
         )
 
     async def test_public_layout_applicants_and_media_handler_document(self):

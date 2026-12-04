@@ -14,7 +14,7 @@ normal_refresh_minutes: 240
 max_concurrency: 2
 requests_per_second: 0.5
 disappearance_confirmation_runs: 3
-adapter_version: 0.1.0
+adapter_version: 0.1.1
 research:
   verified_on: 2026-12-04
   status: IMPLEMENTATION_READY

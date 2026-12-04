@@ -416,9 +416,8 @@ class TrustedLocalPublishTest(unittest.TestCase):
         )
         corrected = replace(
             first,
-            title="Trusted local refresh — corrected",
             summary="Corrected normalized summary",
-            keywords="corrected normalization",
+            supported_activities="Corrected normalized summary",
         )
         corrected_summary = publish_grants_to_local_d1(
             [corrected],
@@ -446,10 +445,10 @@ class TrustedLocalPublishTest(unittest.TestCase):
                 ).fetchone()[0],
                 2,
             )
-            title = connection.execute(
-                """SELECT title FROM grant_search_documents"""
-            ).fetchone()[0]
-            self.assertEqual(title, corrected.title)
+            self.assertEqual(
+                connection.execute("SELECT summary FROM grant_search_documents").fetchone()[0],
+                corrected.summary,
+            )
             self.assertEqual(
                 connection.execute(
                     "SELECT COUNT(*) FROM outbox_events"
