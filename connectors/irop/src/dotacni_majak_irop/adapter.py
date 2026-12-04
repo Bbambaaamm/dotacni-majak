@@ -6,7 +6,7 @@ from datetime import datetime, time, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
@@ -35,6 +35,8 @@ from dotacni_majak_source_sdk import (
 
 
 LISTING_URL = "https://irop.gov.cz/cs/vyzvy-2021-2027"
+_AJAX_LISTING_PATH = "/cs/systemove-stranky/ajax-pages/vyzvyajax2021new"
+_MAX_LISTING_PAGES = 30
 _ALLOWED_HOSTS = {"irop.gov.cz", "www.irop.gov.cz"}
 _LOCAL_TZ = ZoneInfo("Europe/Prague")
 
@@ -213,6 +215,30 @@ def _listing_html_items(html: str) -> list[DiscoveryItem]:
     return sorted(items.values(), key=lambda item: item.external_id)
 
 
+def _more_listing(html: str, initial_count: int) -> tuple[str, int, int] | None:
+    markers = BeautifulSoup(html, "html.parser").select("span.js-more")
+    if not markers:
+        if initial_count >= 10:
+            raise RuntimeError("IROP listing has ten cards but no usable pagination marker")
+        return None
+    if len(markers) != 1:
+        raise RuntimeError("IROP listing has ambiguous pagination markers")
+    marker = markers[0]
+    target = urlsplit(urljoin(LISTING_URL, marker.get("data-target", "")))
+    if (target.scheme != "https" or target.hostname not in _ALLOWED_HOSTS
+            or target.path.casefold() not in {_AJAX_LISTING_PATH, _AJAX_LISTING_PATH.removeprefix("/cs")}
+            or target.query or target.fragment or target.username or target.password or target.port):
+        raise RuntimeError("IROP listing has an unexpected pagination endpoint")
+    try:
+        count = int(marker["data-count"])
+        page = int(marker["data-page"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError("IROP listing has invalid pagination parameters") from exc
+    if not 1 <= count <= 50 or page != 2 or initial_count != count:
+        raise RuntimeError("IROP listing pagination does not match the first page")
+    return urlunsplit((target.scheme, target.netloc, _AJAX_LISTING_PATH, "", "")), count, page
+
+
 def _calendar_link(html: str) -> str | None:
     soup = BeautifulSoup(html, "html.parser")
     for anchor in soup.find_all("a", href=True):
@@ -376,6 +402,44 @@ class IropAdapter(SourceAdapter):
             )
             for item in _listing_html_items(response.text)
         }
+
+        more = _more_listing(response.text, len(items))
+        if more is not None:
+            endpoint, count, next_page = more
+            previous_ids = set(items)
+            for page_number in range(next_page, _MAX_LISTING_PAGES + 1):
+                page_url = endpoint + "?" + urlencode({"count": count, "page": page_number})
+                page_response = await ctx.http.get(page_url)
+                if page_response.status_code != 200:
+                    raise RuntimeError(f"IROP listing page {page_number} returned HTTP {page_response.status_code}")
+                page_snapshot = self._snapshot(
+                    ctx,
+                    source_url=page_url,
+                    content=page_response.content,
+                    mime_type=page_response.headers.get("content-type", "text/html").split(";", 1)[0],
+                    headers=page_response.headers,
+                )
+                soup = BeautifulSoup(page_response.text, "html.parser")
+                cards = soup.select("ul.js-ajax-list > li.js-ajax-item")
+                page_items = _listing_html_items(page_response.text)
+                page_ids = {item.external_id for item in page_items}
+                if not cards or len(cards) != len(page_items) or len(cards) > count:
+                    raise RuntimeError(f"IROP listing page {page_number} cannot be parsed completely")
+                if page_ids == previous_ids:
+                    if page_number == next_page:
+                        raise RuntimeError("IROP listing repeated its first page without progress")
+                    break  # Official AJAX repeats the final full page indefinitely.
+                if page_ids & set(items):
+                    raise RuntimeError(f"IROP listing page {page_number} overlaps earlier pages")
+                for item in page_items:
+                    items[item.external_id] = item.model_copy(
+                        update={"metadata": {**item.metadata, "listing_snapshot_id": page_snapshot}}
+                    )
+                if len(page_items) < count:
+                    break
+                previous_ids = page_ids
+            else:
+                raise RuntimeError("IROP listing exceeded bounded pagination")
 
         calendar_url = _calendar_link(response.text)
         if calendar_url is not None:

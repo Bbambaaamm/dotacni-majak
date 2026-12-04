@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,20 @@ from dotacni_majak_source_sdk import AdapterContext, GuardedHttpClient
 LISTING = (
     ROOT / "connectors" / "irop" / "fixtures" / "listing.html"
 ).read_text(encoding="utf-8")
+
+
+def listing_page(numbers: list[int], *, more: bool = False) -> str:
+    cards = "".join(
+        f'<li class="js-ajax-item"><a href="/Vyzvy-2021-2027/Vyzvy/{number}vyzvaIROP">'
+        f'{number}. výzva IROP - Základní školy - SC 4.1 (ITI) '
+        'Příjem žádostí: 15. 12. 2022 - 31. 12. 2027 Otevřená</a></li>'
+        for number in numbers
+    )
+    marker = (
+        '<span class="js-more" data-target="/Systemove-stranky/Ajax-pages/VyzvyAJAX2021New" '
+        'data-count="10" data-page="2">Načíst další</span>' if more else ""
+    )
+    return f'<h1>Výzvy IROP 2021-2027</h1><ul class="list js-ajax-list">{cards}</ul>{marker}'
 DETAIL = (
     ROOT / "connectors" / "irop" / "fixtures" / "call-120.html"
 ).read_text(encoding="utf-8")
@@ -56,12 +71,27 @@ async def no_sleep(_: float) -> None:
 
 
 class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.ajax_pages: dict[int, str] = {}
+        self.ajax_fail_page: int | None = None
+
     def handler(self, request: httpx.Request) -> httpx.Response:
-        path = request.url.path.rstrip("/")
+        path = request.url.path.rstrip("/").casefold()
         if path == "/cs/vyzvy-2021-2027":
             return httpx.Response(
                 200,
                 text=LISTING,
+                headers={"content-type": "text/html; charset=UTF-8"},
+                request=request,
+            )
+        if path == "/cs/systemove-stranky/ajax-pages/vyzvyajax2021new":
+            page_number = int(request.url.params.get("page", "0"))
+            if page_number == self.ajax_fail_page:
+                return httpx.Response(503, request=request)
+            body = self.ajax_pages.get(page_number)
+            return httpx.Response(
+                200 if body is not None else 404,
+                text=body or "",
                 headers={"content-type": "text/html; charset=UTF-8"},
                 request=request,
             )
@@ -137,6 +167,81 @@ class IropAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({i.external_id for i in page.items}, {"IROP-118", "IROP-120"})
         self.assertTrue(all(i.metadata.get("listing_snapshot_id") for i in page.items))
         self.assertTrue(all("calendar_snapshot_id" not in i.metadata for i in page.items))
+
+    async def test_official_ajax_pages_reach_irop_37_and_stop_on_repeated_final_set(self):
+        first = listing_page(list(range(120, 110, -1)), more=True)
+        for number in range(2, 7):
+            high = 120 - 10 * (number - 1)
+            self.ajax_pages[number] = listing_page(list(range(high, high - 10, -1)))
+        final = listing_page([60, 59, 58, 57, 56, 55, 54, 53, 52, 37])
+        self.ajax_pages[7] = final
+        self.ajax_pages[8] = final  # The live endpoint repeats its final ten cards.
+        with patch(__name__ + ".LISTING", first), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                page = await IropAdapter().discover(ctx, None)
+            finally:
+                await client.aclose()
+            snapshots = [json.loads(path.read_text(encoding="utf-8")) for path in Path(tmp).rglob("*.json")]
+
+        self.assertTrue(page.is_complete)
+        self.assertEqual(page.total_hint, 70)
+        self.assertIn("IROP-37", {item.external_id for item in page.items})
+        self.assertNotEqual(
+            next(item for item in page.items if item.external_id == "IROP-37").metadata["listing_snapshot_id"],
+            next(item for item in page.items if item.external_id == "IROP-120").metadata["listing_snapshot_id"],
+        )
+        self.assertTrue(any("page=8" in row["source_url"] for row in snapshots))
+
+    async def test_paged_discovery_fails_closed_on_request_or_parse_failure(self):
+        first = listing_page(list(range(120, 110, -1)), more=True)
+        self.ajax_pages[2] = listing_page(list(range(110, 100, -1)))
+        with patch(__name__ + ".LISTING", first), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                self.ajax_fail_page = 3
+                with self.assertRaisesRegex(RuntimeError, "page 3 returned HTTP 503"):
+                    await IropAdapter().discover(ctx, None)
+                self.ajax_fail_page = None
+                self.ajax_pages[3] = "<html><body>Unexpected response</body></html>"
+                with self.assertRaisesRegex(RuntimeError, "page 3 cannot be parsed"):
+                    await IropAdapter().discover(ctx, None)
+            finally:
+                await client.aclose()
+
+    async def test_paged_discovery_rejects_partial_overlap_and_missing_marker(self):
+        first = listing_page(list(range(120, 110, -1)), more=True)
+        self.ajax_pages[2] = listing_page([120, *range(110, 101, -1)])
+        with patch(__name__ + ".LISTING", first), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "overlaps earlier pages"):
+                    await IropAdapter().discover(ctx, None)
+            finally:
+                await client.aclose()
+        with patch(__name__ + ".LISTING", listing_page(list(range(120, 110, -1)))):
+            with tempfile.TemporaryDirectory() as tmp:
+                client, ctx = await self.context(tmp)
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "no usable pagination marker"):
+                        await IropAdapter().discover(ctx, None)
+                finally:
+                    await client.aclose()
+
+    async def test_paged_discovery_rejects_first_page_repeat_and_page_cap(self):
+        first = listing_page(list(range(120, 110, -1)), more=True)
+        self.ajax_pages[2] = listing_page(list(range(120, 110, -1)))
+        with patch(__name__ + ".LISTING", first), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "without progress"):
+                    await IropAdapter().discover(ctx, None)
+                self.ajax_pages[2] = listing_page(list(range(110, 100, -1)))
+                with patch("dotacni_majak_irop.adapter._MAX_LISTING_PAGES", 2):
+                    with self.assertRaisesRegex(RuntimeError, "exceeded bounded pagination"):
+                        await IropAdapter().discover(ctx, None)
+            finally:
+                await client.aclose()
 
     async def test_detail_extracts_decision_fields(self):
         with tempfile.TemporaryDirectory() as tmp:
