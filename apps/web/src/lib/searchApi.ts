@@ -12,6 +12,7 @@ export interface GrantSearchResult {
   providerName: string;
   officialDetailUrl: string | null;
   matchKind: SearchMatchKind;
+  matchedExcerpt?: string;
 }
 
 export interface GrantSearchResponse {
@@ -98,6 +99,8 @@ function isSearchResponse(value: unknown, intent: string): value is GrantSearchR
     && typeof item.grantCallId === "string" && item.grantCallId.trim().length > 0
     && typeof item.title === "string" && item.title.trim().length > 0
     && typeof item.summary === "string"
+    && (item.matchedExcerpt === undefined || (typeof item.matchedExcerpt === "string"
+      && item.matchedExcerpt.trim().length > 0 && item.matchedExcerpt.length <= 320))
     && (item.status === "OPEN" || item.status === "PLANNED" || item.status === "ANNOUNCED")
     && isCaptureTimestamp(item.capturedAt)
     && (item.verificationStatus === "AUTO_EXTRACTED" || item.verificationStatus === "PARTIALLY_VERIFIED"

@@ -1,6 +1,10 @@
 code: KHK
 name: Královéhradecký kraj — dotační portál
 authority: OFFICIAL
+owner: Královéhradecký kraj
+license: UNKNOWN_CONTRACT_REVIEW
+terms_url: https://dotace.khk.cz/
+attribution: "Zdroj: Královéhradecký kraj, dotace.khk.cz"
 base_url: https://dotace.khk.cz/
 retrieval_modes: [API, JSON, PDF, DOCX]
 allowed_hosts:
@@ -14,7 +18,13 @@ normal_refresh_minutes: 240
 max_concurrency: 2
 requests_per_second: 1.0
 disappearance_confirmation_runs: 3
-adapter_version: 0.1.0
+adapter_version: 0.2.0
+pagination: single_page_or_checkpoint
+annual_years: auto_prior_current_next
+unknown_policy: UNKNOWN_NOT_FAILURE
+historical_policy: PRESERVE
 coverage:
   region_code: CZ052
   document_download: metadata_only_until_contract_verified
+  discovery: full_public_listing
+  historical: preserve

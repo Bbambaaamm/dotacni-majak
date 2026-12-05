@@ -20,7 +20,8 @@ Rozlišovat:
 Zobrazovat nejen support rate, ale skutečnou vlastní potřebu a případné předfinancování.
 
 ### Žádné slepé uličky
-- 0 výsledků → Project Watch
+- V první fázi vede nulová shoda zpět na předvyplněný záměr a na pokrytí. Příliš úzké filtry lze odebrat.
+- Navazující cíl pro betu: 0 výsledků → Project Watch s doloženým pravidelným doručováním.
 - INELIGIBLE → konkrétní důvod + podobné možnosti
 - UNKNOWN → doplnit údaj
 - source down → poslední ověřená data + stav zdroje

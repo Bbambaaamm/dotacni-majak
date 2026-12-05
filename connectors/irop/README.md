@@ -3,7 +3,7 @@
 Oficiální zdroj: Ministerstvo pro místní rozvoj / IROP.
 
 - Listing: https://irop.gov.cz/cs/vyzvy-2021-2027
-- Discovery: veřejný XLSX kalendář, pokud obsahuje detailní odkazy; HTML fallback
+- Discovery: veřejný HTML listing včetně oficiálního „Načíst další“, doplněný odkazy z XLSX kalendáře
 - Detail: veřejná stránka jednotlivé výzvy
 - Autorita: OFFICIAL
 - Refresh MVP: 4 h
@@ -15,4 +15,4 @@ Adapter získává stav, druh výzvy, termíny, oprávněné žadatele, obecné 
 
 ## Coverage
 
-HTML listing obsahuje „Načíst další“. Adapter proto nepředpokládá žádný nezdokumentovaný endpoint. Veřejný XLSX kalendář je preferovaný discovery zdroj, pokud obsahuje odkazy na detail. Source Health/live smoke musí signalizovat regresi pokrytí.
+HTML listing uvádí veřejný cíl stránkování v `span.js-more` (`data-target`, `data-count`, `data-page`). Adapter používá jen tento oficiální cíl, ukládá RAW snapshot každé stránky a končí při opakování celé poslední sady karet. Neúspěšná stránka, chybná struktura, částečný překryv nebo dosažení bezpečnostního limitu ukončí discovery chybou; první desítka se nevydává za kompletní katalog. XLSX kalendář doplňuje detailní odkazy, pokud jsou veřejně dostupné.

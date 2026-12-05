@@ -1,8 +1,9 @@
 export const intentExamples = [
-  "rekonstrukce sportoviště",
-  "zateplení školy",
-  "dětské hřiště",
-  "digitalizace malé firmy",
+  "Spolek chce rekonstruovat tenisové kurty",
+  "Obec chce obnovit koupaliště",
+  "Škola chce modernizovat vybavení",
+  "Firma hledá podporu na energetické úspory",
+  "Občan hledá podporu na rekonstrukci bydlení",
 ] as const;
 
 export function normalizeIntent(intent: string): string {

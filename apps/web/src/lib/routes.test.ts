@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { grantCallIdFromWebPath, normalizePath, resolveRoute } from "./routes";
+import { grantCallIdFromWebPath, normalizePath, resolveRoute, routes } from "./routes";
 
 describe("route foundation", () => {
   it("normalizes duplicate and trailing slashes", () => {
     expect(normalizePath("//projekty///")).toBe("/projekty");
+  });
+
+  it("shows only the phase-one search journey in the main navigation", () => {
+    expect(routes.map(route => route.id)).toEqual(["home", "search", "how-it-works", "coverage"]);
+    for (const id of ["projects", "profile", "compare", "export-summary"]) {
+      expect(routes.some(route => route.id === id)).toBe(false);
+    }
   });
 
   it("resolves known route", () => {

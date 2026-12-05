@@ -81,7 +81,10 @@ class SearchableGrant:
     eligible_costs: str = ""
     keywords: str = ""
     retrieval_mode: str = "HTML"
-    currency_code: str = "CZK"
+    currency_code: str | None = "CZK"
+
+    applicant_types_text: str | None = None
+    document_links: tuple[tuple[str, str], ...] = ()
 
     def validate(self) -> None:
         if self.status not in {
@@ -115,7 +118,7 @@ class SearchableGrant:
             "API", "JSON", "XML", "RSS", "CSV", "XLSX", "HTML", "PDF", "DOCX"
         }:
             raise ValueError(f"unsupported retrieval_mode {self.retrieval_mode!r}")
-        if not re.fullmatch(r"[A-Z]{3}", self.currency_code):
+        if self.currency_code is not None and not re.fullmatch(r"[A-Z]{3}", self.currency_code):
             raise ValueError("currency_code must be an ISO-4217-like 3-letter code")
 
 

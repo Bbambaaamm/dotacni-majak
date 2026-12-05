@@ -52,3 +52,13 @@ Nutnost požadavku na detailu přijímá z HTTP 200 pouze kanonické hodnoty `RE
 Kanonické schéma finančního scénáře dovoluje v `paymentMode` libovolný řetězec nebo `null` (finanční výpočet má užší enum). Detail proto nepřepisuje nový či zdrojově definovaný nenulový režim na „Není doložen“: zobrazí jeho hodnotu jako jiný režim a vyzve k ověření způsobu platby u poskytovatele. `UNKNOWN`/`null` zůstávají nedoložené; prázdný řetězec vede k explicitní výzvě k ověření. Neřetězcová data v HTTP 200 jsou nadále odmítnuta s retry. Unit regrese chrání kanonicky platné hodnoty i odmítnutí chybného typu; mobilní E2E ověřuje skutečný syntetický D1/API scénář, pozměněnou hodnotu `CASH`, chybný typ a návrat k API s axe/reflow. Není to potvrzení živých podmínek výzvy.
 
 Detail v rozbaleném seznamu dokladů používá název dokumentu jen tehdy, je-li neprázdný. Pokud schází, text odkazu výslovně říká „Doklad bez uvedeného názvu dokumentu“ místo zveřejnění interního `fieldPath`; bezpečná `sourceUrl`, stránka, datum stažení a stav ověření zůstávají beze změny. API stále poskytuje `fieldPath` pro audit a nezaměňuje chybějící název za chybějící doklad. Unit regrese i mobilní syntetická D1/API/browser regrese kontrolují původní auditní pole, adresu odkazu, text bez cesty, datum a axe/reflow; nejde o živé ověření podmínek.
+
+## Žadatelé a územní působnost
+
+Detail API vrací v `applicantTypeEvidence` znění podmínek žadatele z oficiálního dokumentu připojeného k aktuální verzi. Samostatně uchovává adresu dokumentu a stav ověření pole. Při obnově DotaceEU vychází tento doklad přímo z pole „Oprávnění žadatelé“ na oficiálním detailu. Každá položka `geographyRules` určuje zahrnutí nebo vyloučení území, vztah k místu projektu nebo sídlu žadatele a platnost pro podřízená území. Prázdný seznam znamená, že pro tento údaj v katalogu chybí doklad. Způsobilost konkrétního žadatele vyžaduje samostatné vyhodnocení.
+
+## Odkazy na dokumenty výzvy
+
+Konektor může k zachycené verzi výzvy připojit názvy a HTTPS odkazy příloh uvedených na oficiální stránce. Pole `/documents/references` má za doklad zachycenou zdrojovou stránku. Záznam obsahuje nejvýše 30 pojmenovaných odkazů na povolené domény konektoru. Stažení a verze samotného souboru se evidují zvlášť, pokud k nim skutečně došlo. U starší verze bez odkazů může uživatel přejít na původní stránku výzvy.
+
+Detail načítá seznamy příloh v samostatném poli `documentReferenceEvidence`. Zahrnuje až pět posledních seznamů u aktuální verze z oficiálního zdroje, nezávisle na limitu obecných dokladů. U zdrojové stránky bez přímo přiřazené výzvy musí sedět identita zdroje, adresa záznamu stejné výzvy a otisk RAW aktuální verze. Pokud starší API pole nevrátí, web ponechá ověření dokumentů na oficiální stránce.

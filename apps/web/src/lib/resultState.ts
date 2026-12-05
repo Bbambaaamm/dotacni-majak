@@ -24,18 +24,14 @@ export function resultStateContent(
     case "NO_RESULTS":
       return {
         kind,
-        eyebrow: "Teď není vhodná otevřená výzva",
-        title: "Maják může hledat dál.",
-        description:
-          "Nemusíte se vracet každý týden. Uložte záměr a nové výzvy se s ním znovu porovnají.",
-        details: [
-          "Nezaměňujeme nulový výsledek za nemožnost financování.",
-          "Plánované a budoucí výzvy mohou situaci změnit.",
-        ],
-        primaryLabel: "Pohlídat tento záměr",
-        primaryHref: "/projekty",
-        secondaryLabel: "Upravit záměr",
-        secondaryHref: "/hledat",
+        eyebrow: "Bez shody v dostupném katalogu",
+        title: "Pro tento záměr jsme nenašli výzvu.",
+        description: "V připojených datech jsme nenašli tematickou shodu. Další možnosti podpory mohou existovat i mimo katalog.",
+        details: ["Zkuste upřesnit hlavní činnost nebo použít širší označení projektu."],
+        primaryLabel: "Změnit popis projektu",
+        primaryHref: "/#project-intent",
+        secondaryLabel: "Zobrazit pokrytí zdrojů",
+        secondaryHref: "/pokryti",
       };
     case "INELIGIBLE":
       return {

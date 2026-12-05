@@ -176,6 +176,29 @@ class TrustedGrantIngestor:
                     "extractor_version": "trusted-ingest-v1",
                 }
             )
+        if grant.document_links:
+            evidence.append({
+                "field_path": "/documents/references",
+                "document_version_id": document.document_version_id,
+                "verification_status": "AUTO_EXTRACTED",
+                "evidence_text": json.dumps(
+                    [{"title": title, "url": url} for title, url in grant.document_links],
+                    ensure_ascii=False,
+                ),
+                "extraction_method": "SOURCE_RECORD_SNAPSHOT",
+                "extractor_version": "trusted-ingest-v1",
+            })
+        if grant.applicant_types_text:
+            evidence.append(
+                {
+                    "field_path": "/eligibility/applicant.type",
+                    "document_version_id": document.document_version_id,
+                    "verification_status": "AUTO_EXTRACTED",
+                    "evidence_text": grant.applicant_types_text,
+                    "extraction_method": "SOURCE_RECORD_SNAPSHOT",
+                    "extractor_version": "trusted-ingest-v1",
+                }
+            )
         if grant.submission_close_at:
             evidence.append(
                 {
@@ -208,30 +231,6 @@ class TrustedGrantIngestor:
             "keywords": grant.keywords,
             "evidence": evidence,
         }
-        previous_payload = self.connection.execute(
-            """SELECT c.payload_json
-               FROM canonical_staging_items c
-               JOIN source_registry s ON s.id=c.source_id
-               WHERE s.code=? AND c.external_id=?
-                 AND c.entity_type='GRANT_CALL' AND c.content_hash=?
-               LIMIT 1""",
-            (
-                grant.source_code,
-                grant.source_external_id,
-                grant.content_hash,
-            ),
-        ).fetchone()
-        previous_normalized = (
-            json.loads(str(previous_payload[0])) if previous_payload is not None else None
-        )
-        if isinstance(previous_normalized, dict):
-            previous_normalized.pop("captured_at", None)
-        force_reproject = (
-            previous_payload is not None
-            and previous_normalized
-            != {key: value for key, value in payload.items() if key != "captured_at"}
-        )
-
         candidate = self.staging.stage(
             source_code=grant.source_code,
             external_id=grant.source_external_id,
@@ -253,7 +252,6 @@ class TrustedGrantIngestor:
         publication = self.publisher.publish(
             ready.id,
             now=current,
-            force_reproject=force_reproject,
             commit=commit,
         )
         return TrustedGrantIngestResult(

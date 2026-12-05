@@ -40,3 +40,11 @@ Listing obsahuje server-rendered aktuální/plánované výzvy. Pokud web pozdě
 přesune část výsledků pouze za dynamické „Načíst další“, live smoke a Source
 Health musí takovou strukturální změnu detekovat; adapter nesmí domýšlet
 nezdokumentovaný AJAX endpoint.
+
+
+## Lokální katalog
+
+`npm run dev:data:refresh` publikuje přes RAW snapshot detailu pouze výzvy
+z veřejného HTML přehledu, jejichž stav byl na detailu výslovně uveden a rozpoznán.
+Úplnost pokrytí portálu není doložena. Alokace celé výzvy není maximální
+dotací pro žadatele. Rozhodné dokumenty odkazuje původní oficiální detail.

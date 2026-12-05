@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urljoin, urlsplit
-from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
+
+from dotacni_majak_source_sdk.source_dates import czech_source_date, comparison_instant
 
 from dotacni_majak_source_sdk import (
     AdapterContext,
@@ -34,12 +35,7 @@ LISTING_URL = "https://opzp.cz/nabidka-dotaci"
 _ALLOWED_HOSTS = {"opzp.cz", "www.opzp.cz", "2021-2027.opzp.cz"}
 _DETAIL_LINK_RE = re.compile(r"^/dotace/(\d+)-vyzva/?$", re.I)
 _CALL_NUMBER_RE = re.compile(r"\b(\d{1,3})\.\s*výzva\b", re.I)
-_DATE_RANGE_RE = re.compile(
-    r"(\d{1,2})\.\s*(\d{1,2})\.\s*(20\d{2})\s*[-–]\s*"
-    r"(\d{1,2})\.\s*(\d{1,2})\.\s*(20\d{2})"
-)
 _MONEY_RE = re.compile(r"([0-9][0-9\s\u00a0]*)\s*Kč\b", re.I)
-_LOCAL_TZ = ZoneInfo("Europe/Prague")
 
 
 def _clean(text: str) -> str:
@@ -92,22 +88,14 @@ def _segment(text: str, label: str, next_labels: tuple[str, ...]) -> str | None:
     return _clean(remainder) or None
 
 
-def _parse_date_range(value: str | None) -> tuple[datetime | None, datetime | None]:
+def _parse_date_range(value: str | None) -> tuple[str | None, str | None]:
     if not value:
         return None, None
-
-    match = _DATE_RANGE_RE.search(value)
-    if not match:
+    # Match the range delimiter, never a hyphen in an ISO date or offset.
+    parts = re.split(r"\s*[–—]\s*|\s+-\s+|\s*-\s*(?=\d{1,2}\.)", value, maxsplit=1)
+    if len(parts) != 2:
         return None, None
-
-    sd, sm, sy, ed, em, ey = (int(part) for part in match.groups())
-    start = datetime(sy, sm, sd, tzinfo=_LOCAL_TZ)
-    end = datetime.combine(
-        datetime(ey, em, ed).date(),
-        time.max,
-        tzinfo=_LOCAL_TZ,
-    )
-    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    return czech_source_date(parts[0]), czech_source_date(parts[1])
 
 
 def _allocation_czk(value: str | None) -> int | None:
@@ -154,6 +142,9 @@ def _native_status(
 
 
 def _description_text(soup: BeautifulSoup) -> str:
+    lead = soup.select_one(".call__perex")
+    if lead is not None:
+        return _clean(lead.get_text(" ", strip=True))
     paragraphs: list[str] = []
     for paragraph in soup.find_all("p"):
         text = _clean(paragraph.get_text(" ", strip=True))
@@ -168,7 +159,7 @@ def _description_text(soup: BeautifulSoup) -> str:
 
 def _list_after_heading(soup: BeautifulSoup, label: str) -> list[str]:
     target = label.casefold()
-    for heading in soup.find_all(re.compile(r"^h[1-6]$")):
+    for heading in soup.select("h1, h2, h3, h4, h5, h6, .call__heading"):
         if _clean(heading.get_text(" ", strip=True)).casefold() != target:
             continue
 
@@ -176,7 +167,7 @@ def _list_after_heading(soup: BeautifulSoup, label: str) -> list[str]:
         for element in heading.find_all_next():
             if element is heading:
                 continue
-            if element.name and re.fullmatch(r"h[1-6]", element.name):
+            if (element.name and re.fullmatch(r"h[1-6]", element.name)) or "call__heading" in element.get("class", []):
                 break
             if element.name == "li":
                 value = _clean(element.get_text(" ", strip=True))
@@ -236,7 +227,8 @@ def _extract_artifacts(soup: BeautifulSoup, base_url: str) -> list[RemoteArtifac
         context = parent_text or anchor_text or PurePosixPath(parsed.path).name
         context = context[:220]
         role = _artifact_role(context)
-        title = context or PurePosixPath(parsed.path).name
+        label = anchor.parent.select_one(".dms__title") if anchor.parent else None
+        title = _clean(label.get_text(" ", strip=True)) if label else context
         external_id = hashlib.sha256(url.encode("utf-8")).hexdigest()[:24]
 
         artifacts.append(
@@ -406,12 +398,15 @@ class OpzpAdapter(SourceAdapter):
         )
 
         soup = BeautifulSoup(response.text, "html.parser")
-        h1 = soup.find("h1")
-        title = (
-            _clean(h1.get_text(" ", strip=True))
-            if h1
-            else (item.title_hint or item.external_id)
-        )
+        heading = soup.find("h1") or soup.select_one(".banner__title")
+        detail_title = _clean(heading.get_text(" ", strip=True)) if heading else None
+        title = detail_title or item.title_hint or item.external_id
+        lead = soup.select_one(".call__perex")
+        if lead is None and heading:
+            sibling = heading.find_next_sibling()
+            if sibling and sibling.name == "p":
+                lead = sibling
+        purpose = _clean(lead.get_text(" ", strip=True)) if lead else None
         page_text = _clean(soup.get_text(" ", strip=True))
 
         status_text = _segment(
@@ -438,8 +433,8 @@ class OpzpAdapter(SourceAdapter):
         opens_at, closes_at = _parse_date_range(submission_text)
         native_status = _native_status(
             status_text,
-            opens_at=opens_at,
-            closes_at=closes_at,
+            opens_at=comparison_instant(opens_at),
+            closes_at=comparison_instant(closes_at, closing=True),
             now=ctx.now,
         )
 
@@ -454,15 +449,13 @@ class OpzpAdapter(SourceAdapter):
             native_status=native_status,
             raw_fields={
                 "callNumber": item.metadata.get("call_number"),
+                "detailTitle": detail_title,
+                "purposeText": purpose,
                 "officialStatusText": status_text,
                 "callType": call_type,
                 "submissionText": submission_text,
-                "submissionOpenAt": (
-                    opens_at.isoformat() if opens_at else None
-                ),
-                "submissionCloseAt": (
-                    closes_at.isoformat() if closes_at else None
-                ),
+                "submissionOpenAt": opens_at,
+                "submissionCloseAt": closes_at,
                 "allocationCzk": _allocation_czk(allocation_text),
                 "descriptionText": _description_text(soup),
                 "applicants": applicants,

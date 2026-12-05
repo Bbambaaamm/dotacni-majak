@@ -57,6 +57,7 @@ class DotaceEuLocalMappingTest(unittest.TestCase):
             mapped.provider_name,
             "Poskytovatel neuveden v agregovaném záznamu",
         )
+        self.assertEqual(mapped.applicant_types_text, "Obce a jejich organizace")
         self.assertIn("Obce a jejich organizace", mapped.summary)
         self.assertIn("Rozvoj infrastruktury", mapped.supported_activities)
         self.assertEqual(mapped.content_hash, "a" * 64)

@@ -432,6 +432,8 @@ export function SearchPage() {
     void loadMore().finally(() => { autoLoading.current = false; });
   }, [data, loading, loadingMore, moreError]);
 
+  const editIntentHref = `/?intent=${encodeURIComponent(intent)}#project-intent`;
+
   if (demoState) {
     return (
       <div className="results-page">
@@ -526,7 +528,7 @@ export function SearchPage() {
               Zrušit filtry a zkusit hledání znovu
             </a>
           ) : null}
-          <a className="button button--secondary button-link" href="/">
+          <a className="button button--secondary button-link" href={editIntentHref}>
             Upravit záměr
           </a>
         </section>
@@ -555,7 +557,7 @@ export function SearchPage() {
         <ResultStatePanel
           state={{
             ...resultStateContent("NO_RESULTS"),
-            primaryHref: `/projekty?intent=${encodeURIComponent(intent)}&watch=1`,
+            primaryHref: editIntentHref,
           }}
         />
       ) : null}
@@ -585,9 +587,9 @@ export function SearchPage() {
             </div>
             <a
               className="button button--secondary button-link"
-              href={`/projekty?intent=${encodeURIComponent(intent)}&watch=1`}
+              href={editIntentHref}
             >
-              Pohlídat tento záměr
+              Změnit popis projektu
             </a>
           </div>
 
@@ -755,9 +757,7 @@ export function SearchPage() {
                   </span>
                 </div>
 
-                {grant.summary ? (
-                  <p className="results-lead">{grant.summary}</p>
-                ) : null}
+                <p className="results-lead">{grant.summary.trim() || "Účel výzvy není v načtených údajích uveden."}</p>
                 {grant.status === "OPEN" ? <p className="fine-print">{OPEN_STATUS_NOTE}</p> : null}
 
                 <div className="grant-grid">
@@ -773,6 +773,9 @@ export function SearchPage() {
                               : "Výzva odpovídá širším pojmům odvozeným z vašeho záměru"
                           }
                         />
+                        {grant.matchedExcerpt ? (
+                          <p>Ve vyhledávaných údajích se našel text „{grant.matchedExcerpt}“.</p>
+                        ) : null}
                       </li>
                       <li>
                         <StatusBadge

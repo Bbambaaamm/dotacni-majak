@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 from openpyxl import Workbook
@@ -140,6 +141,20 @@ class DotaceEuAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             all("calendar_snapshot_id" in item.metadata for item in page.items)
         )
+
+    async def test_calendar_postback_keeps_public_html_and_raw_lineage(self):
+        html = LISTING.replace("/media/calendar/vyzvy.xlsx", "javascript:__doPostBack('calendar','')")
+        with patch(__name__ + ".LISTING", html), tempfile.TemporaryDirectory() as tmp:
+            client, ctx = await self.context(tmp)
+            try:
+                page = await DotaceEuAdapter().discover(ctx, None)
+            finally:
+                await client.aclose()
+        self.assertEqual(len(page.items), 1)
+        item = page.items[0]
+        self.assertEqual(item.metadata["discovery_method"], "HTML")
+        self.assertTrue(item.metadata["listing_snapshot_id"])
+        self.assertNotIn("calendar_snapshot_id", item.metadata)
 
     async def test_detail_parses_official_fields_and_history(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -45,9 +45,9 @@ EXPECTED = {
     "programming_period": "2021-2027",
     "priority_axis": "Životní prostředí",
     "eligible_applicants": "Bez omezení, dle PrŽaP",
-    "access_at": "2026-07-01T22:00:00+00:00",
-    "submission_open_at": "2026-07-15T22:00:00+00:00",
-    "submission_close_at": "2026-12-17T22:59:59.999999+00:00",
+    "access_at": "2026-07-02",
+    "submission_open_at": "2026-07-16",
+    "submission_close_at": "2026-12-17",
     "more_info_url": "https://www.opzp.cz/dotace/109-vyzva/",
     "history_count": 2,
     "history_entries": [
