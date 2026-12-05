@@ -131,15 +131,36 @@ def _table_value(soup: BeautifulSoup, labels: tuple[str, ...]) -> str | None:
     return None
 
 
+def _is_label_only_paragraph(node: Tag) -> bool:
+    if node.name != "p":
+        return False
+    strong = node.find(["strong", "b"], recursive=False)
+    if strong is None:
+        return False
+    return _normalize(_clean(node.get_text(" ", strip=True))) == _normalize(
+        _clean(strong.get_text(" ", strip=True))
+    )
+
+
 def _section_text(soup: BeautifulSoup, heading_names: tuple[str, ...]) -> str | None:
     wanted = {_normalize(name) for name in heading_names}
-    for node in soup.find_all(["h1", "h2", "h3", "h4", "strong"]):
+    for node in soup.find_all(["h1", "h2", "h3", "h4", "strong", "b"]):
         label = _normalize(_clean(node.get_text(" ", strip=True)))
         if label not in wanted:
             continue
+        start = node
+        if node.name in {"strong", "b"} and node.parent is not None and node.parent.name == "p":
+            # Live pages use <p><strong>Label</strong></p><p>content</p>; the
+            # strong's own siblings stop at the closing </p>, so read from the
+            # paragraph when the paragraph is only the label.
+            parent_text = _normalize(_clean(node.parent.get_text(" ", strip=True)))
+            if parent_text == label:
+                start = node.parent
         chunks: list[str] = []
-        for sibling in node.next_siblings:
+        for sibling in start.next_siblings:
             if isinstance(sibling, Tag) and sibling.name in {"h1", "h2", "h3", "h4"}:
+                break
+            if isinstance(sibling, Tag) and _is_label_only_paragraph(sibling):
                 break
             if isinstance(sibling, Tag):
                 text = _clean(sibling.get_text(" ", strip=True))

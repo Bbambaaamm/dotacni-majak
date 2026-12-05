@@ -41,6 +41,16 @@
       "piiStatus": "NONE_OBSERVED",
       "sanitization": "STRUCTURE_ONLY",
       "sha256": "268d6dcd1923cd935f8ba278fb77c92c92deb72ca233b7a13379fa5e7c1dc71e"
+    },
+    {
+      "path": "detail_p_strong.html",
+      "sourceUrl": "https://dotace.plzensky-kraj.cz/verejnost/dotacnititul/1589/",
+      "capturedAt": "2026-09-23T12:00:00Z",
+      "mimeType": "text/html",
+      "originType": "SANITIZED_DERIVATIVE",
+      "piiStatus": "NONE_OBSERVED",
+      "sanitization": "MINIMIZED",
+      "sha256": "5869c4317bf2cb2fd78010502652cd4e4ab7a8068aca0522d2a29f98ec6a3bf3"
     }
   ]
 }
