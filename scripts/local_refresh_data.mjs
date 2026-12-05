@@ -67,6 +67,8 @@ requireSuccess(venvPython, [
   "-e",
   "connectors/nsa",
   "-e",
+  "connectors/plzensky",
+  "-e",
   "connectors/dotaceeu",
   "-e",
   "connectors/eu-funding",
@@ -81,6 +83,11 @@ const sources = [
   {
     code: "NSA",
     command: ["scripts/local_ingest_nsa.py"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "PLK",
+    command: ["scripts/local_ingest_plzensky.py"],
     coverage: { mode: "full" },
   },
   {
