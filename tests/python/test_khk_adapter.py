@@ -120,7 +120,7 @@ class KhkAdapterTest(unittest.IsolatedAsyncioTestCase):
             row for row in self.seen
             if row[1].endswith("/GetProjectSubprojectCollection")
         )
-        self.assertEqual(post[2], {"year": ["2027", "2026"]})
+        self.assertEqual(post[2], {"year": ["2025", "2026", "2027"]})
         self.assertTrue(investment.metadata["discoverySnapshotId"])
 
     async def test_detail_normalizes_public_finance_and_applicants(self):

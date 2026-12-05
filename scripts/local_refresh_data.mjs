@@ -76,6 +76,8 @@ requireSuccess(venvPython, [
   "connectors/irop",
   "-e",
   "connectors/optak",
+  "-e",
+  "connectors/khk",
 ]);
 
 const {
@@ -84,6 +86,11 @@ const {
 } = euFundingRefreshConfig();
 
 const sources = [
+  {
+    code: "KHK",
+    command: ["scripts/local_ingest_khk.py"],
+    coverage: { mode: "full" },
+  },
   {
     code: "NSA",
     command: ["scripts/local_ingest_nsa.py"],
