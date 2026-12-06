@@ -94,7 +94,7 @@ class PlzenskyAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(record.raw_fields["submissionCloseAt"].startswith("2027-03-31T21:59:59"))
         self.assertEqual(record.raw_fields["totalAllocationMinor"], 1274510500)
         self.assertEqual(record.raw_fields["grantAmountMaxMinor"], 150000000)
-        self.assertEqual(record.raw_fields["regionCode"], "CZ032")
+        self.assertEqual(record.raw_fields["regionCode"], "CZ041")
         self.assertIn("Školy", record.raw_fields["eligibleApplicantsText"])
         self.assertEqual(len(record.artifacts), 2)
         self.assertTrue(record.snapshot_ids)

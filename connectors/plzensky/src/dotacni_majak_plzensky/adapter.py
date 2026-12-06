@@ -353,7 +353,8 @@ class PlzenskyAdapter(SourceAdapter):
 
         soup = BeautifulSoup(response.text, "html.parser")
         heading = soup.find(["h1", "h2", "h3"])
-        title = _clean(heading.get_text(" ", strip=True)) if heading else (item.title_hint or item.external_id)
+        page_title = _clean(heading.get_text(" ", strip=True)) if heading else ""
+        title = item.title_hint or page_title or item.external_id
 
         published = _parse_local_datetime(_table_value(soup, ("Zveřejnění",)))
         opens = (
@@ -396,7 +397,7 @@ class PlzenskyAdapter(SourceAdapter):
                     "supportedActivitiesText": purpose,
                     "supportReasonText": reason,
                     "eligibleApplicantsText": applicants,
-                    "regionCode": "CZ032",
+                    "regionCode": "CZ041",
                     "regionName": "Plzeňský kraj",
                     "discoveryMethod": item.metadata.get("discovery_method"),
                 },

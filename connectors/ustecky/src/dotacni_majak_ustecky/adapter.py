@@ -403,7 +403,8 @@ class UsteckyAdapter(SourceAdapter):
 
         soup = BeautifulSoup(response.text, "html.parser")
         heading = soup.find("h1")
-        title = _clean(heading.get_text(" ", strip=True)) if heading else (item.title_hint or item.external_id)
+        page_title = _clean(heading.get_text(" ", strip=True)) if heading else ""
+        title = item.title_hint or page_title or item.external_id
 
         source_code = _section_value(soup, "Kód výzvy")
         area = _section_value(soup, "Oblast dotace")

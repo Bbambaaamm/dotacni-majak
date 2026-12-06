@@ -35,6 +35,7 @@ ROOT_URL = "https://stredoceskykraj.cz/web/urad/dotace"
 _ALLOWED_HOSTS = {"stredoceskykraj.cz", "www.stredoceskykraj.cz"}
 _LOCAL_TZ = ZoneInfo("Europe/Prague")
 _COVERAGE = "LIMITED_STREDOCESKE_FONDY_GUIDE"
+_REGION_CODE = "CZ020"
 _MONTHS = {
     "ledna": 1,
     "února": 2,
@@ -290,7 +291,7 @@ def _entry_from_page(
             "applicant_text": applicants,
             "grant_amount_text": grant_amount,
             "cofinancing_text": cofinancing,
-            "region_code": "CZ020",
+            "region_code": _REGION_CODE,
             "coverage": _COVERAGE,
         },
     )
@@ -423,6 +424,19 @@ class StredoceskyAdapter(SourceAdapter):
         if validators and validators.known_sha256 and validators.known_sha256 == record_hash:
             return RecordFetchResult(state=FetchState.NOT_MODIFIED, http_status=304)
 
+        page_text = item.metadata.get("page_text") or ""
+        # The guide PDF is the authoritative source, but the parsed page text
+        # is the record-specific evidence for version identity.  Keeping it as
+        # an immutable text snapshot means every programme in the guide gets a
+        # distinct content hash instead of colliding on the shared PDF.
+        page_snapshot_id = self._snapshot(
+            ctx,
+            source_url=f"{item.detail_url}#page={item.metadata.get('source_page', 0)}",
+            content=page_text.encode("utf-8"),
+            mime_type="text/plain",
+            headers={},
+        )
+
         return RecordFetchResult(
             state=FetchState.MODIFIED,
             record=NativeRecord(
@@ -440,7 +454,7 @@ class StredoceskyAdapter(SourceAdapter):
                     "applicantText": item.metadata.get("applicant_text"),
                     "grantAmountText": item.metadata.get("grant_amount_text"),
                     "cofinancingText": item.metadata.get("cofinancing_text"),
-                    "regionCode": item.metadata.get("region_code"),
+                    "regionCode": _REGION_CODE,
                     "sourceDocumentUrl": item.metadata.get("guide_url"),
                     "sourcePage": item.metadata.get("source_page"),
                     "coverage": item.metadata.get("coverage"),
@@ -455,6 +469,7 @@ class StredoceskyAdapter(SourceAdapter):
                 snapshot_ids=[
                     str(item.metadata.get("root_snapshot_id")),
                     str(item.metadata.get("guide_snapshot_id")),
+                    page_snapshot_id,
                 ],
             ),
             http_status=200,

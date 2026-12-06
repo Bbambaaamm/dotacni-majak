@@ -39,7 +39,7 @@ class ZlinskyConnectorTest(unittest.IsolatedAsyncioTestCase):
         page2 = "<a href='/dotace/rp01-26-podpora-vodohospodarske-infrastruktury'>RP01-26 Podpora vodohospodářské infrastruktury</a>"
         http = FakeHttp({
             ROOT_URL: Response(fixture("index.html")),
-            ROOT_URL + "?page=2": Response(page2),
+            "https://zlinskykraj.cz/dotace?page=2": Response(page2),
         })
         with tempfile.TemporaryDirectory() as tmp:
             ctx = AdapterContext(

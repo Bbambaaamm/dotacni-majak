@@ -30,7 +30,7 @@ from dotacni_majak_source_sdk import (
     SourceDescriptor,
 )
 
-ROOT_URL = "https://zlinskykraj.cz/dotace"
+ROOT_URL = "https://zlinskykraj.cz/aktualne-vyhlasene-vyzvy-dotacnich-programu-zlinskeho-kraje"
 _ALLOWED_HOSTS = {"zlinskykraj.cz", "www.zlinskykraj.cz"}
 _LOCAL_TZ = ZoneInfo("Europe/Prague")
 _CODE_RE = re.compile(r"\b([A-Z]{2,6}\d{2}-\d{2})\b")
@@ -189,21 +189,25 @@ def _application_url(soup: BeautifulSoup, base_url: str) -> str | None:
     return None
 
 
+_DETAIL_PREFIX = "/dotace"
+
+
 def _discovery_links(soup: BeautifulSoup, page_url: str) -> tuple[list[tuple[str, str]], list[str]]:
     details: dict[str, str] = {}
     pages: set[str] = set()
     root_path = urlsplit(ROOT_URL).path.rstrip("/")
+    index_paths = {root_path, _DETAIL_PREFIX}
     for anchor in soup.find_all("a", href=True):
         url = urljoin(page_url, anchor["href"])
         parsed = urlsplit(url)
         if (parsed.hostname or "").lower() not in _ALLOWED_HOSTS:
             continue
         label = _clean(anchor.get_text(" ", strip=True))
-        if parsed.path.startswith(root_path + "/") and parsed.path.rstrip("/") != root_path:
+        if parsed.path.startswith(_DETAIL_PREFIX + "/") and parsed.path.rstrip("/") != _DETAIL_PREFIX:
             if _programme_code(label) or _programme_code(PurePosixPath(parsed.path).name.upper()):
                 details[url] = label or PurePosixPath(parsed.path).name
             continue
-        if parsed.path.rstrip("/") == root_path and parsed.query:
+        if parsed.path.rstrip("/") in index_paths and parsed.query:
             folded = _normalize(label)
             if folded.isdigit() or any(x in folded for x in ("dalsi", "nasledujici")):
                 pages.add(url)

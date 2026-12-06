@@ -87,7 +87,7 @@ class LibereckyAdapterTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(record)
         self.assertEqual(record.native_status, "OPEN")
-        self.assertEqual(record.raw_fields["regionCode"], "CZ051")
+        self.assertEqual(record.raw_fields["regionCode"], "CZ032")
         self.assertEqual(record.raw_fields["totalAllocationMinor"], 60000000)
         self.assertTrue(record.raw_fields["submissionOpenAt"].startswith("2026-02-24T23:00:00"))
         self.assertTrue(record.raw_fields["submissionCloseAt"].startswith("2026-11-30T22:59:59"))

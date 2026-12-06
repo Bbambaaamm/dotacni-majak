@@ -43,7 +43,10 @@ _EXCLUDED_PATHS = {
     "/dotace/dulezite-informace-pro-zadatele-o-dotace-z-rozpoctu-karlovarskeho-kraje",
     "/dotace/postup-pro-podani-elektronicke-zadosti",
     "/dotace/caste-dotazy",
+    "/dotace/caste-dotazy-faq",
     "/dotace/informace-pro-zadatele",
+    "/dotace/dotace-0",
+    "/dotace/postup-pro-podani-elektronicke-casti-zadosti",
 }
 
 
@@ -437,7 +440,7 @@ class KarlovarskyAdapter(SourceAdapter):
                     "contactPerson": contact,
                     "submissionOpenAt": opens.isoformat() if opens else None,
                     "submissionCloseAt": closes.isoformat() if closes else None,
-                    "regionCode": "CZ041",
+                    "regionCode": "CZ051",
                     "regionName": "Karlovarský kraj",
                     "discoveryMethod": item.metadata.get("discovery_method"),
                 },

@@ -133,7 +133,10 @@ class StredoceskyAdapterTest(unittest.IsolatedAsyncioTestCase):
             record.raw_fields["coverage"],
             "LIMITED_STREDOCESKE_FONDY_GUIDE",
         )
-        self.assertEqual(len(record.snapshot_ids), 2)
+        self.assertEqual(len(record.snapshot_ids), 3)
+        self.assertTrue(
+            record.snapshot_ids[-1].endswith(record.raw_fields["recordHash"])
+        )
         self.assertTrue(all(value and not value.endswith("None") for value in record.snapshot_ids))
 
     async def test_known_record_hash_is_not_modified(self):

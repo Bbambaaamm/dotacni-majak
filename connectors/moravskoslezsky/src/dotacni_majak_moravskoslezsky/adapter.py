@@ -29,10 +29,12 @@ from dotacni_majak_source_sdk import (
     SourceDescriptor,
 )
 
-ROOT_URL = "https://www.msk.cz/cs/temata/dotace/"
+ROOT_URL = "https://www.msk.cz/temata/dotace/index.html"
 _ALLOWED_HOSTS = {"www.msk.cz", "msk.cz"}
 _LOCAL_TZ = ZoneInfo("Europe/Prague")
 _DETAIL_PATH_RE = re.compile(r"^/cs/temata/dotace/.+-([0-9]+)/?$")
+_DETAIL_PREFIX = "/cs/temata/dotace"
+_DOTACE_CATEGORY_PGIDS = {249, 250, 251, 252, 253, 254, 255, 256, 258, 259}
 _DATE_RE = re.compile(
     r"(?P<day>\d{1,2})\.\s*(?P<month>\d{1,2})\.\s*(?P<year>20\d{2})"
     r"(?:\s*(?:od\s*)?(?P<hour>\d{1,2})[:.]?(?P<minute>\d{2})?\s*(?:hod\.?|h)?)?",
@@ -192,6 +194,7 @@ def _discovery_links(soup: BeautifulSoup, page_url: str) -> tuple[list[tuple[str
     details: dict[str, str] = {}
     pages: set[str] = set()
     root_path = urlsplit(ROOT_URL).path.rstrip("/")
+    index_paths = {root_path, "/cs/temata/dotace"}
 
     for anchor in soup.find_all("a", href=True):
         url = urljoin(page_url, anchor["href"])
@@ -200,11 +203,12 @@ def _discovery_links(soup: BeautifulSoup, page_url: str) -> tuple[list[tuple[str
         if host not in _ALLOWED_HOSTS:
             continue
         label = _clean(anchor.get_text(" ", strip=True))
-        if _DETAIL_PATH_RE.match(parsed.path):
-            if label:
-                details[url] = label
-            continue
-        if parsed.path.rstrip("/") == root_path and parsed.query:
+        if parsed.path.startswith(_DETAIL_PREFIX + "/") and parsed.path.rstrip("/") != _DETAIL_PREFIX:
+            if _DETAIL_PATH_RE.match(parsed.path):
+                if label:
+                    details[url] = label
+                continue
+        if parsed.path.rstrip("/") in index_paths and parsed.query:
             folded = _normalize(label)
             if folded.isdigit() or any(x in folded for x in ("dalsi", "nasledujici")):
                 pages.add(url)
@@ -279,8 +283,13 @@ class MoravskoslezskyAdapter(SourceAdapter):
                 headers=response.headers,
             )
             soup = BeautifulSoup(response.text, "html.parser")
-            details, pages = _discovery_links(soup, page_url)
+            details, _pages = _discovery_links(soup, page_url)
+            for url in _pages:
+                if url not in visited and url not in queue:
+                    queue.append(url)
             for url, title in details:
+                if "jak-zadat-o-individualni-dotaci" in url:
+                    continue
                 ext = _external_id(url)
                 items[ext] = DiscoveryItem(
                     external_id=ext,
@@ -291,9 +300,30 @@ class MoravskoslezskyAdapter(SourceAdapter):
                         "discovery_method": "official-dotace-topic-index",
                     },
                 )
-            for url in pages:
-                if url not in visited and url not in queue:
-                    queue.append(url)
+            for anchor in soup.find_all("a", href=True):
+                url = urljoin(page_url, anchor["href"])
+                parsed = urlsplit(url)
+                if (parsed.hostname or "").lower() not in _ALLOWED_HOSTS:
+                    continue
+                label = _clean(anchor.get_text(" ", strip=True))
+                # The index links to topical category pages; the historical
+                # "Projekty realizované" pages are not current calls.
+                pgid_match = re.search(r"pgid=(\d+)", parsed.query)
+                if (
+                    parsed.path == "/scripts/detail.php"
+                    and pgid_match
+                    and int(pgid_match.group(1)) in _DOTACE_CATEGORY_PGIDS
+                ):
+                    if url not in visited and url not in queue:
+                        queue.append(url)
+                # Follow pagination on any crawled page, not only the index.
+                if parsed.path.rstrip("/") == urlsplit(page_url).path.rstrip("/") and parsed.query:
+                    folded = _normalize(label)
+                    if folded.isdigit() or any(
+                        token in folded for token in ("dalsi", "nasledujici")
+                    ):
+                        if url not in visited and url not in queue:
+                            queue.append(url)
 
         values = sorted(items.values(), key=lambda item: item.external_id)
         return DiscoveryPage(

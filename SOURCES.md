@@ -73,6 +73,7 @@
 - **Identity:** stabilní detailní URL `/dotace/{slug}` + deterministický source ID.
 - **Detail:** explicitní provider status, termíny příjmu, oblast, kontakt a oficiální dokumenty.
 - **Connector:** `connectors/karlovarsky`.
+- **Region:** CZ051.
 - **RAW-first:** ano.
 - **Safety:** neveřejný/přihlašovací RAP systém se nescrapuje; status se mapuje z explicitního textu webu; disappearance není cancellation.
 - **Live smoke:** `scripts/smoke_karlovarsky_connector.py`.
@@ -85,6 +86,7 @@
 - **Stable source identity:** číselné ID z URL `/verejnost/dotacnititul/{id}/`.
 - **Detail:** účel, důvod, potenciální žadatelé, explicitní termíny, finance, administrátoři a přílohy.
 - **Connector:** `connectors/plzensky`.
+- **Region:** CZ041.
 - **RAW-first:** ano.
 - **Status safety:** stav je odvozen z explicitních termínů „Žádosti od/do“; zmizení z indexu není CLOSED/CANCELLED.
 - **Finance:** částky se převádějí do integer minor units.
@@ -112,7 +114,7 @@
 - **Connector:** `connectors/liberecky`.
 - **RAW-first:** ano.
 - **Safety:** záštity bez finanční podpory jsou vyřazeny; login/Identity občana se neautomatizuje; disappearance není cancellation.
-- **Region:** CZ051.
+- **Region:** CZ032.
 - **Live smoke:** `scripts/smoke_liberecky_connector.py`.
 
 
@@ -131,13 +133,15 @@
 
 ## Moravskoslezský kraj — regionální dotační programy
 
-- Oficiální veřejný index: https://www.msk.cz/cs/temata/dotace/
-- Detail programu: veřejné stránky `/cs/temata/dotace/<slug>-<numeric-id>/`
-- Detail veřejně uvádí termíny, často kód programu, podmínky a přílohy.
+- Oficiální index: https://www.msk.cz/temata/dotace/index.html
+- Discovery: index → 10 dotace kategorií (`/scripts/detail.php?pgid=249...`) → detaily `/cs/temata/dotace/<slug>-<numeric-id>/`.
+- Detail programu publikuje termíny, často kód programu, podmínky a přílohy.
+- Identita: deterministické číslové ID z detail URL (`MSK-<id>`).
+- Historie: kategorie obsahují i starší roky; záznamy nejsou automaticky skryty, status a termin pocházejí z detailu.
 - Connector nescrapuje ePodatelnu.
-- RAW-first, disappearance != cancellation.
-- Pokud stránka publikuje více kol podání, connector je nespojuje do falešného kontinuálního intervalu.
+- RAW-first, disappearance != cancellation; víc kol se neslučuje do jednoho intervalu.
 - Region: CZ080.
+- Live smoke: `python scripts/local_ingest_regional.py MSK --limit 5`.
 
 
 ## Olomoucký kraj — krajské dotační programy 2026
@@ -177,8 +181,20 @@
 - **Conditional finance:** různé sazby spoluúčasti pro různé typy žadatelů se neslučují do jedné univerzální hodnoty.
 - **Region:** CZ053.
 - **Live smoke:** `scripts/smoke_pardubicky_connector.py`.
-- **Aktuální provozní caveat (2026-09-23):** GitHub-hosted Ubuntu runner hlásí při TLS handshaku `CERTIFICATE_VERIFY_FAILED` pro veřejný portál. TLS ověřování se **nevypíná**. PR fixture CI zůstává gating; PR live smoke toleruje pouze explicitní `UNAVAILABLE`, zatímco scheduled/manual smoke zůstává strict a tím udržuje problém viditelný v Source Health.
+- **Aktuální provozní doplněk (2026-12-06):** portál používá HARICA/GEANT řetězec, jejíž root chybí v systémovém trust store včetně GitHub-hosted runneru. Connector nese `ca_bundle` z `certs/pak-harica.pem` (veřejný HARICA root + intermediát); TLS se **nevypíná**. Smoke ověřuje oba vazby; PR fixture CI zůstává gating.
 
+
+## Královéhradecký kraj — dotační portál
+
+- **Oficiální zdroj:** https://dotace.khk.cz/
+- **Discovery:** veřejný public API (`/api/Data/GetProjectSubprojectCollection`, roky 2025–2027) a detail `/api/Data/GetSubproject`.
+- **Detail:** alokace, min/max podpora, účel, oprávnění žadatelé, explicitní termíny a metadatová dokumentace.
+- **Connector:** `connectors/khk`.
+- **Region:** CZ034.
+- **RAW-first:** ano; discovery, detail i metadata dokumentů jsou samostatné immutable snapshoty.
+- **Safety:** binární stažení dokumentů záměrně není povolené, dokud není doložen veřejný download contract; disappearance není zrušení.
+- **Live smoke:** `.github/workflows/khk-live-smoke.yml` a `scripts/smoke_khk_connector.py`.
+- **Coverage caveat:** dokumenty jsou v0.1 jen metadatou; stažení není ověřené.
 
 ## Jednotný dotační portál MF (JDP)
 

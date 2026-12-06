@@ -5,6 +5,7 @@ import ipaddress
 import json
 import random
 import socket
+import ssl
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -93,6 +94,7 @@ class GuardedHttpClient:
         sleeper: Sleeper = asyncio.sleep,
         clock: Clock = time.monotonic,
         transport: httpx.AsyncBaseTransport | None = None,
+        ca_bundle: str | None = None,
     ) -> None:
         if requests_per_second <= 0:
             raise ValueError("requests_per_second must be > 0")
@@ -104,6 +106,8 @@ class GuardedHttpClient:
             raise ValueError("max_request_body_bytes must be >= 1")
         if max_redirects < 0 or retries < 0:
             raise ValueError("max_redirects/retries must be >= 0")
+        if ca_bundle is not None and transport is not None:
+            raise ValueError("ca_bundle and transport are mutually exclusive")
 
         normalized = {self._normalize_host(host) for host in allowed_hosts}
         if not normalized:
@@ -131,6 +135,9 @@ class GuardedHttpClient:
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._rate_lock = asyncio.Lock()
         self._next_request_at = 0.0
+        if ca_bundle is not None:
+            ssl_context = ssl.create_default_context(cafile=ca_bundle)
+            transport = httpx.AsyncHTTPTransport(verify=ssl_context)
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(timeout_seconds),
             follow_redirects=False,

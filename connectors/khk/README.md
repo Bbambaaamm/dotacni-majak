@@ -2,6 +2,8 @@
 
 Issue: #69
 
+- region CZ034
+
 ## Ověřený veřejný kontrakt
 - portal: https://dotace.khk.cz/
 - discovery: POST `/api/Data/GetProjectSubprojectCollection`

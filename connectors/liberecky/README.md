@@ -21,7 +21,7 @@ Connector získává:
 - summary / aktuální popis
 - total allocation, pokud je explicitně publikována
 - official downloadable artifacts
-- region CZ051
+- region CZ032
 
 ## Safety
 - RAW-first

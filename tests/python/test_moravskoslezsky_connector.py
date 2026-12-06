@@ -47,7 +47,7 @@ class MoravskoslezskyConnectorTest(unittest.IsolatedAsyncioTestCase):
         page2 = "<html><body><a href='/cs/temata/dotace/podpora-vedy-a-vyzkumu-v-moravskoslezskem-kraji-2026-25726/'>Věda 2026</a></body></html>"
         http = FakeHttp({
             ROOT_URL: Response(fixture("index.html")),
-            ROOT_URL + "?page=2": Response(page2),
+            "https://www.msk.cz/cs/temata/dotace/?page=2": Response(page2),
         })
         with tempfile.TemporaryDirectory() as tmp:
             ctx = AdapterContext(

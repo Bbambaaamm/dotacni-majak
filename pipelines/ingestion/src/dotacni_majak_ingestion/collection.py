@@ -53,6 +53,9 @@ async def collect_searchable_grants(
     allowed_post_paths = getattr(descriptor, "allowed_post_paths", None)
     if allowed_post_paths:
         client_kwargs["allowed_post_paths"] = set(allowed_post_paths)
+    ca_bundle = getattr(descriptor, "ca_bundle", None)
+    if ca_bundle:
+        client_kwargs["ca_bundle"] = ca_bundle
 
     grants: list[SearchableGrant] = []
     failures: list[str] = []

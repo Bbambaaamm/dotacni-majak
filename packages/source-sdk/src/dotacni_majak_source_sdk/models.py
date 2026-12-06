@@ -39,6 +39,7 @@ class SourceDescriptor(BaseModel):
     requests_per_second: float = Field(default=1.0, gt=0)
     disappearance_confirmation_runs: int = Field(default=3, ge=1)
     adapter_version: str
+    ca_bundle: str | None = None
 
 
 class SourceCheckpoint(BaseModel):

@@ -419,7 +419,7 @@ class LibereckyAdapter(SourceAdapter):
                     "submissionOpenAt": opens.isoformat() if opens else None,
                     "submissionCloseAt": closes.isoformat() if closes else None,
                     "totalAllocationMinor": _money_minor(body),
-                    "regionCode": "CZ051",
+                    "regionCode": "CZ032",
                     "regionName": "Liberecký kraj",
                     "discoveryMethod": item.metadata.get("discovery_method"),
                 },
