@@ -18,12 +18,19 @@ def _allow_source_unavailable() -> bool:
 
 async def main() -> None:
     adapter = PardubickyAdapter()
+    ca_bundle = adapter.descriptor.ca_bundle
+    if not ca_bundle:
+        raise SystemExit("Pardubický adapter does not define ca_bundle")
+    # The public Pardubický portal uses a HARICA/GEANT chain whose root is
+    # absent from the system trust store. Pin the public CA bundle and keep
+    # TLS verification enabled; never fall back to verify=False.
     with tempfile.TemporaryDirectory() as tmp:
         async with GuardedHttpClient(
             allowed_hosts=set(adapter.descriptor.allowed_hosts),
             requests_per_second=adapter.descriptor.requests_per_second,
             max_concurrency=adapter.descriptor.max_concurrency,
             max_response_bytes=20 * 1024 * 1024,
+            ca_bundle=ca_bundle,
         ) as client:
             ctx = AdapterContext(
                 run_id="pardubicky-live-smoke",

@@ -21,7 +21,7 @@ Connector získává:
 - eligible applicants text
 - total allocation
 - maximum requested grant
-- region CZ041
+- region CZ032
 - attachments
 
 Peníze jsou v RAW fields uloženy jako integer minor units.

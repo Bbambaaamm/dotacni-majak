@@ -266,7 +266,10 @@ class MoravskoslezskyAdapter(SourceAdapter):
         visited: set[str] = set()
         items: dict[str, DiscoveryItem] = {}
 
-        while queue and len(visited) < 20:
+        max_pages = 100
+        # Headroom for the ten dotace categories plus pagination.  If the cap
+        # is hit, do not claim completeness.
+        while queue and len(visited) < max_pages:
             page_url = queue.pop(0)
             if page_url in visited:
                 continue
@@ -326,10 +329,11 @@ class MoravskoslezskyAdapter(SourceAdapter):
                             queue.append(url)
 
         values = sorted(items.values(), key=lambda item: item.external_id)
+        is_complete = not queue
         return DiscoveryPage(
             items=values,
             next_checkpoint=None,
-            is_complete=True,
+            is_complete=is_complete,
             total_hint=len(values),
         )
 

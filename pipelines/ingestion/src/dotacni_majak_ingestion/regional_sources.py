@@ -1,4 +1,4 @@
-"""Registry of the fourteen Czech regional grant sources.
+"""Registry of the thirteen generic Czech regional grant sources.
 
 The registry is the single place that ties an adapter to its canonical
 normalization profile.  KHK is deliberately not here: it has a dedicated
@@ -144,7 +144,7 @@ REGIONAL_SOURCES: dict[str, RegionalSource] = {
             adapter_key="lbk-cz",
             provider_id="provider:lbk",
             provider_name="Liberecký kraj",
-            region_code="CZ032",
+            region_code="CZ051",
             region_name="Liberecký kraj",
             summary_fields=("summaryText", "category"),
             supported_activities_fields=("summaryText",),
@@ -166,7 +166,7 @@ REGIONAL_SOURCES: dict[str, RegionalSource] = {
             adapter_key="kvk-cz",
             provider_id="provider:kvk",
             provider_name="Karlovarský kraj",
-            region_code="CZ051",
+            region_code="CZ041",
             region_name="Karlovarský kraj",
             summary_fields=("area", "contactPerson", "programme"),
             supported_activities_fields=("area",),
@@ -186,7 +186,7 @@ REGIONAL_SOURCES: dict[str, RegionalSource] = {
             adapter_key="plk-cz",
             provider_id="provider:plk",
             provider_name="Plzeňský kraj",
-            region_code="CZ041",
+            region_code="CZ032",
             region_name="Plzeňský kraj",
             summary_fields=("supportedActivitiesText", "supportReasonText", "department"),
             supported_activities_fields=("supportedActivitiesText",),
@@ -375,10 +375,3 @@ def get_regional_source(code: str) -> RegionalSource:
     except KeyError as exc:
         known = ", ".join(sorted(REGIONAL_SOURCES))
         raise ValueError(f"unknown regional source {code!r}; known: {known}") from exc
-
-
-def build_regional_normalizer(source: RegionalSource) -> RegionalNormalizer:
-    return RegionalNormalizer(
-        mapping=source.mapping,
-        allowed_hosts=(),  # replaced by the ingest script with adapter hosts
-    )

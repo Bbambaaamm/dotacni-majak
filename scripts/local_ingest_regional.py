@@ -90,7 +90,7 @@ async def ingest(args: argparse.Namespace) -> None:
     for grant in result.grants[:5]:
         print(
             f"SELECTED={grant.source_external_id} | {grant.status} | "
-            f"{grant.title} | {grant.region_code if hasattr(grant, 'region_code') else source.mapping.region_code}"
+            f"{grant.title} | {source.mapping.region_code}"
         )
     for failure in result.failures:
         print(f"WARNING={failure}", file=sys.stderr)

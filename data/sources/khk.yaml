@@ -24,7 +24,7 @@ annual_years: auto_prior_current_next
 unknown_policy: UNKNOWN_NOT_FAILURE
 historical_policy: PRESERVE
 coverage:
-  region_code: CZ034
+  region_code: CZ052
   document_download: metadata_only_until_contract_verified
   discovery: full_public_listing
   historical: preserve

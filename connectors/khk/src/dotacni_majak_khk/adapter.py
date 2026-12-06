@@ -422,7 +422,7 @@ class KhkAdapter(SourceAdapter):
             "documentCoverage": (
                 "METADATA_ONLY_UNTIL_PUBLIC_DOWNLOAD_CONTRACT_VERIFIED"
             ),
-            "regionCode": "CZ034",
+            "regionCode": "CZ052",
             "regionName": "Královéhradecký kraj",
             "discoveryMethod": item.metadata.get("discoveryMethod"),
         }

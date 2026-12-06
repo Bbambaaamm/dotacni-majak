@@ -60,10 +60,23 @@
 - **Discovery:** veřejný RSS feed úřední desky s `kategorie_id=24`.
 - **Detail:** oficiální notice-board detail na pražských doménách.
 - **Connector:** `connectors/praha`.
+- **Region:** CZ010.
 - **RAW-first:** ano; RSS i detail se snapshotují.
 - **Safety:** administrativní záznamy v kategorii Granty jsou konzervativně filtrovány; datum sejmutí z úřední desky se nikdy nepovažuje za deadline žádosti.
 - **Live smoke:** `scripts/smoke_praha_connector.py`.
 - **Coverage caveat:** RSS může obsahovat jen poslední část záznamů; tento connector je primárně monitoring nových/aktuálních grantových oznámení, ne kompletní historický archiv.
+
+
+## Středočeský kraj — Příručka fondů
+
+- **Oficiální zdroj:** Středočeské fondy příručka 2026, verze IV — `https://stredoceskykraj.cz/documents/d/dotace/sf_prirucka_2026_verze_iv`
+- **Discovery:** veřejná příručka; každý program má vlastní textový snapshot.
+- **Connector:** `connectors/stredocesky`.
+- **Region:** CZ020.
+- **RAW-first:** kořenový index, PDF příručky a textové snapshoty jednotlivých programů; page snapshot určuje content hash/identity.
+- **Coverage:** **LIMITED** — pouze programy explicitně uvedené v aktuální oficiální příručce; chráněný EDP se neobchází.
+- **Safety:** disappearance není CLOSED/CANCELLED; žádné přihlášení.
+- **Live smoke:** `python scripts/local_ingest_regional.py STC --limit 5`.
 
 
 ## Karlovarský kraj — dotační programy
@@ -73,7 +86,7 @@
 - **Identity:** stabilní detailní URL `/dotace/{slug}` + deterministický source ID.
 - **Detail:** explicitní provider status, termíny příjmu, oblast, kontakt a oficiální dokumenty.
 - **Connector:** `connectors/karlovarsky`.
-- **Region:** CZ051.
+- **Region:** CZ041.
 - **RAW-first:** ano.
 - **Safety:** neveřejný/přihlašovací RAP systém se nescrapuje; status se mapuje z explicitního textu webu; disappearance není cancellation.
 - **Live smoke:** `scripts/smoke_karlovarsky_connector.py`.
@@ -86,7 +99,7 @@
 - **Stable source identity:** číselné ID z URL `/verejnost/dotacnititul/{id}/`.
 - **Detail:** účel, důvod, potenciální žadatelé, explicitní termíny, finance, administrátoři a přílohy.
 - **Connector:** `connectors/plzensky`.
-- **Region:** CZ041.
+- **Region:** CZ032.
 - **RAW-first:** ano.
 - **Status safety:** stav je odvozen z explicitních termínů „Žádosti od/do“; zmizení z indexu není CLOSED/CANCELLED.
 - **Finance:** částky se převádějí do integer minor units.
@@ -114,7 +127,7 @@
 - **Connector:** `connectors/liberecky`.
 - **RAW-first:** ano.
 - **Safety:** záštity bez finanční podpory jsou vyřazeny; login/Identity občana se neautomatizuje; disappearance není cancellation.
-- **Region:** CZ032.
+- **Region:** CZ051.
 - **Live smoke:** `scripts/smoke_liberecky_connector.py`.
 
 
@@ -154,7 +167,7 @@
 
 
 ## Zlínský kraj — regionální dotační programy
-- Oficiální index: https://zlinskykraj.cz/dotace
+- Oficiální index: https://zlinskykraj.cz/aktualne-vyhlasene-vyzvy-dotacnich-programu-zlinskeho-kraje
 - Detailní stránky publikují kód programu, datum vyhlášení, interval příjmu, alokaci, oblast a dokumenty.
 - Elektronické formuláře se pouze odkazují; Maják je nescrapuje.
 - Region: CZ072.
@@ -181,7 +194,7 @@
 - **Conditional finance:** různé sazby spoluúčasti pro různé typy žadatelů se neslučují do jedné univerzální hodnoty.
 - **Region:** CZ053.
 - **Live smoke:** `scripts/smoke_pardubicky_connector.py`.
-- **Aktuální provozní doplněk (2026-12-06):** portál používá HARICA/GEANT řetězec, jejíž root chybí v systémovém trust store včetně GitHub-hosted runneru. Connector nese `ca_bundle` z `certs/pak-harica.pem` (veřejný HARICA root + intermediát); TLS se **nevypíná**. Smoke ověřuje oba vazby; PR fixture CI zůstává gating.
+- **Aktuální provozní doplněk (2026-12-06):** portál používá HARICA/GEANT řetězec, jejíž root chybí v systémovém trust store včetně GitHub-hosted runneru. Connector nese `ca_bundle` z `certs/pak-harica.pem` (veřejný HARICA root + intermediát); TLS se **nevypíná**. Smoke používá `ca_bundle` a ověřuje TLS; PR fixture CI zůstává gating.
 
 
 ## Královéhradecký kraj — dotační portál
@@ -190,7 +203,7 @@
 - **Discovery:** veřejný public API (`/api/Data/GetProjectSubprojectCollection`, roky 2025–2027) a detail `/api/Data/GetSubproject`.
 - **Detail:** alokace, min/max podpora, účel, oprávnění žadatelé, explicitní termíny a metadatová dokumentace.
 - **Connector:** `connectors/khk`.
-- **Region:** CZ034.
+- **Region:** CZ052.
 - **RAW-first:** ano; discovery, detail i metadata dokumentů jsou samostatné immutable snapshoty.
 - **Safety:** binární stažení dokumentů záměrně není povolené, dokud není doložen veřejný download contract; disappearance není zrušení.
 - **Live smoke:** `.github/workflows/khk-live-smoke.yml` a `scripts/smoke_khk_connector.py`.

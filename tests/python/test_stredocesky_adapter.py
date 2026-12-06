@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "connectors" / "stredocesky" / "src"))
 sys.path.insert(0, str(ROOT / "pipelines" / "ingestion" / "src"))
 
+from dotacni_majak_ingestion.normalization import record_content_hash
 from dotacni_majak_ingestion.snapshot import LocalRawSnapshotStore
 from dotacni_majak_source_sdk import AdapterContext, GuardedHttpClient
 from dotacni_majak_stredocesky.adapter import (
@@ -121,11 +122,13 @@ class StredoceskyAdapterTest(unittest.IsolatedAsyncioTestCase):
                 ):
                     page = await adapter.discover(ctx, None)
                 record = (await adapter.fetch_record(ctx, page.items[0])).record
+                second_record = (await adapter.fetch_record(ctx, page.items[1])).record
             finally:
                 await client.aclose()
 
         self.assertEqual(page.total_hint, 2)
         self.assertIsNotNone(record)
+        self.assertIsNotNone(second_record)
         self.assertEqual(record.raw_fields["regionCode"], "CZ020")
         self.assertTrue(record.raw_fields["sourceDocumentUrl"].startswith("https://"))
         self.assertIsInstance(record.raw_fields["sourcePage"], int)
@@ -134,8 +137,20 @@ class StredoceskyAdapterTest(unittest.IsolatedAsyncioTestCase):
             "LIMITED_STREDOCESKE_FONDY_GUIDE",
         )
         self.assertEqual(len(record.snapshot_ids), 3)
+        # The page snapshot must drive content identity, not the shared root
+        # index or the guide PDF.
         self.assertTrue(
-            record.snapshot_ids[-1].endswith(record.raw_fields["recordHash"])
+            record.snapshot_ids[0].endswith(record.raw_fields["recordHash"])
+        )
+        self.assertEqual(
+            record_content_hash(record), record.raw_fields["recordHash"]
+        )
+        self.assertEqual(
+            record_content_hash(second_record),
+            second_record.raw_fields["recordHash"],
+        )
+        self.assertNotEqual(
+            record_content_hash(record), record_content_hash(second_record)
         )
         self.assertTrue(all(value and not value.endswith("None") for value in record.snapshot_ids))
 

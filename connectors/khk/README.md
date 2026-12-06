@@ -2,7 +2,7 @@
 
 Issue: #69
 
-- region CZ034
+- region CZ052
 
 ## Ověřený veřejný kontrakt
 - portal: https://dotace.khk.cz/

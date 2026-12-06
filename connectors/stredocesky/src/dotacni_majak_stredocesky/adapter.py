@@ -467,9 +467,13 @@ class StredoceskyAdapter(SourceAdapter):
                 },
                 artifacts=[],
                 snapshot_ids=[
+                    # The programme-page snapshot must come first:
+                    # record_content_hash and raw_snapshot_id use the first
+                    # 64-hex snapshot id, so the page, not the shared index
+                    # or guide, must drive STC version identity.
+                    page_snapshot_id,
                     str(item.metadata.get("root_snapshot_id")),
                     str(item.metadata.get("guide_snapshot_id")),
-                    page_snapshot_id,
                 ],
             ),
             http_status=200,

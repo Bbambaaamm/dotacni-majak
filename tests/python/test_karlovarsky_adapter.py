@@ -72,7 +72,7 @@ class KarlovarskyAdapterTest(unittest.IsolatedAsyncioTestCase):
                 await client.aclose()
         self.assertIsNotNone(record)
         self.assertEqual(record.native_status, "PLANNED")
-        self.assertEqual(record.raw_fields["regionCode"], "CZ051")
+        self.assertEqual(record.raw_fields["regionCode"], "CZ041")
         self.assertTrue(record.raw_fields["submissionOpenAt"].startswith("2026-10-17T07:00:00"))
         self.assertTrue(record.raw_fields["submissionCloseAt"].startswith("2027-06-30T14:00:00"))
         self.assertEqual(len(record.artifacts), 2)

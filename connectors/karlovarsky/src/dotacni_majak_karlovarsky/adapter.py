@@ -440,7 +440,7 @@ class KarlovarskyAdapter(SourceAdapter):
                     "contactPerson": contact,
                     "submissionOpenAt": opens.isoformat() if opens else None,
                     "submissionCloseAt": closes.isoformat() if closes else None,
-                    "regionCode": "CZ051",
+                    "regionCode": "CZ041",
                     "regionName": "Karlovarský kraj",
                     "discoveryMethod": item.metadata.get("discovery_method"),
                 },

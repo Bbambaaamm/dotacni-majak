@@ -16,7 +16,7 @@ Program detail má stabilní slug pod `/dotace/{slug}`. External identity je det
 - area
 - contact
 - official documents
-- region CZ051
+- region CZ041
 
 ## Safety
 - RAW-first

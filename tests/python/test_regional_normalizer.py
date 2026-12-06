@@ -103,7 +103,8 @@ class RegionalNormalizerTest(unittest.TestCase):
             allowed_hosts=("stredoceskykraj.cz",),
         )
         self.assertIn("Fond — rekonstrukce bytu", grant.summary)
-        self.assertNotEqual(grant.title, "Příručka středočeských fondů")
+        # The official guide default must not become the programme title.
+        self.assertEqual(grant.title, "Test výzva")
         self.assertEqual(grant.applicant_types_text, "fyzické osoby")
         self.assertIn("min. 5 %", grant.eligible_costs)
         self.assertTrue(

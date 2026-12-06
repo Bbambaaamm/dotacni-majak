@@ -397,7 +397,7 @@ class PlzenskyAdapter(SourceAdapter):
                     "supportedActivitiesText": purpose,
                     "supportReasonText": reason,
                     "eligibleApplicantsText": applicants,
-                    "regionCode": "CZ041",
+                    "regionCode": "CZ032",
                     "regionName": "Plzeňský kraj",
                     "discoveryMethod": item.metadata.get("discovery_method"),
                 },
