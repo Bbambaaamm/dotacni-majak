@@ -259,6 +259,7 @@ def publish_grants_to_local_d1(
     adapter_version: str,
     now: datetime | None = None,
     discovered_count: int | None = None,
+    discovery_total: int | None = None,
     collection_error_count: int = 0,
     coverage_scope: str | None = None,
     coverage_limit: int | None = None,
@@ -271,8 +272,12 @@ def publish_grants_to_local_d1(
         and discovered_count < len(rows) + collection_error_count
     ):
         raise ValueError("invalid source collection counts")
+    if discovery_total is not None and discovery_total < len(rows):
+        raise ValueError("discovery total must cover all published rows")
     if coverage_limit is not None and (coverage_scope is None or coverage_limit < len(rows)):
         raise ValueError("coverage limit must belong to a scope and cover all published rows")
+    if coverage_scope is not None and coverage_limit is None and discovery_total is not None:
+        coverage_limit = discovery_total
     source = _assert_single_source(rows)
 
     current = now or datetime.now(timezone.utc)
@@ -384,7 +389,10 @@ def publish_grants_to_local_d1(
                WHERE id=?""",
             (
                 timestamp,
-                "PARTIAL_FAILED" if collection_error_count else "COMPLETED",
+                "PARTIAL_FAILED"
+                if collection_error_count
+                or (discovery_total is not None and len(rows) < discovery_total)
+                else "COMPLETED",
                 discovered_count if discovered_count is not None else records_seen,
                 new_records,
                 changed_records,

@@ -146,6 +146,9 @@ class CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.grants), 2)
         self.assertEqual(result.discovered, 2)
         self.assertEqual(result.pages, 1)
+        # A limited run must not lose the official discovery total: otherwise the
+        # source-run coverage would be reported as a complete 2/2 run.
+        self.assertEqual(result.discovery_total, 3)
 
     async def test_fetch_failure_is_counted_in_discovered_and_failures(self):
         class PartiallyFailingAdapter(FakeAdapter):
