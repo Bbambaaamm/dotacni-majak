@@ -43,6 +43,9 @@ jobs:
       - name: Validate Cloudflare config
         run: npm run cloudflare:validate
 
+      - name: Validate no local secrets are tracked
+        run: python3 scripts/check_no_tracked_secrets.py
+
       - name: Test web
         run: npm run web:test
 
