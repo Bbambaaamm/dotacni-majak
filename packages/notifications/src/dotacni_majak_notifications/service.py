@@ -9,6 +9,14 @@ from typing import Any, Protocol
 from dotacni_majak_changes import ChangeEvent, ChangeSeverity, ChangeType
 from dotacni_majak_watches import WatchMatch, WatchMatchStatus
 
+from .email import (
+    BounceHandler,
+    EmailEnvelope,
+    EmailProvider,
+    EmailTemplate,
+    UnsubscribeStrategy,
+)
+
 
 class NotificationType(str, Enum):
     NEW_MATCHING_GRANT = "NEW_MATCHING_GRANT"
@@ -20,6 +28,7 @@ class NotificationType(str, Enum):
 class NotificationChannel(str, Enum):
     IN_APP = "IN_APP"
     WEB_PUSH = "WEB_PUSH"
+    EMAIL = "EMAIL"
 
 
 class NotificationSeverity(str, Enum):
@@ -68,6 +77,7 @@ class NotificationRequest:
     body: str
     dedupe_base: str
     web_push_opt_in: bool = False
+    email_opt_in: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -362,6 +372,14 @@ class NotificationOutboxConsumer:
                     now=now,
                 )
             )
+        if request.email_opt_in:
+            notifications.append(
+                self.repository.create(
+                    request,
+                    NotificationChannel.EMAIL,
+                    now=now,
+                )
+            )
         return tuple(notifications)
 
 
@@ -371,19 +389,50 @@ class NotificationDispatcher:
         repository: InMemoryNotificationRepository,
         *,
         web_push_provider: WebPushProvider | None = None,
+        email_provider: EmailProvider | None = None,
+        email_template: EmailTemplate | None = None,
+        unsubscribe_strategy: UnsubscribeStrategy | None = None,
+        bounce_handler: BounceHandler | None = None,
     ) -> None:
         self.repository = repository
         self.web_push_provider = web_push_provider
+        self.email_provider = email_provider
+        self.email_template = email_template or EmailTemplate()
+        self.unsubscribe_strategy = unsubscribe_strategy
+        self.bounce_handler = bounce_handler
 
     def dispatch(
         self,
         notification: Notification,
         *,
         subscription: WebPushSubscription | None = None,
+        email_recipient: str | None = None,
     ) -> Notification:
         if notification.channel is NotificationChannel.IN_APP:
             return self.repository.mark_sent(notification.id)
 
+        if notification.channel is NotificationChannel.WEB_PUSH:
+            return self._dispatch_web_push(
+                notification, subscription=subscription
+            )
+
+        if notification.channel is NotificationChannel.EMAIL:
+            return self._dispatch_email(
+                notification, email_recipient=email_recipient
+            )
+
+        # Fail closed on unknown channels.
+        return self.repository.mark_failed(
+            notification.id,
+            "CHANNEL_NOT_AVAILABLE",
+        )
+
+    def _dispatch_web_push(
+        self,
+        notification: Notification,
+        *,
+        subscription: WebPushSubscription | None = None,
+    ) -> Notification:
         if (
             self.web_push_provider is None
             or subscription is None
@@ -408,6 +457,64 @@ class NotificationDispatcher:
         return self.repository.mark_failed(
             notification.id,
             result.error_code or "WEB_PUSH_DELIVERY_FAILED",
+        )
+
+    def _dispatch_email(
+        self,
+        notification: Notification,
+        *,
+        email_recipient: str | None = None,
+    ) -> Notification:
+        if self.email_provider is None or email_recipient is None:
+            return self.repository.mark_failed(
+                notification.id,
+                "EMAIL_NOT_AVAILABLE",
+            )
+        if (
+            self.bounce_handler is not None
+            and self.bounce_handler.is_bounced(email_recipient)
+        ):
+            return self.repository.mark_failed(
+                notification.id,
+                "EMAIL_BOUNCED",
+            )
+        envelope = self._build_email_envelope(notification, email_recipient)
+        result = self.email_provider.send(envelope)
+        if result.bounced and self.bounce_handler is not None:
+            self.bounce_handler.on_bounce(
+                email_recipient, result.error_code
+            )
+        if result.delivered:
+            return self.repository.mark_sent(notification.id)
+        return self.repository.mark_failed(
+            notification.id,
+            result.error_code or "EMAIL_DELIVERY_FAILED",
+        )
+
+    def _build_email_envelope(
+        self, notification: Notification, recipient: str
+    ) -> EmailEnvelope:
+        subject = self.email_template.render_subject(notification)
+        body_text = self.email_template.render_body_text(notification)
+        unsubscribe_url = None
+        if self.unsubscribe_strategy is not None:
+            unsubscribe_url = self.unsubscribe_strategy.unsubscribe_url(
+                notification.user_id
+            )
+        body_html = self.email_template.render_body_html(
+            notification, unsubscribe_url=unsubscribe_url
+        )
+        headers: dict[str, str] = {}
+        if self.unsubscribe_strategy is not None:
+            headers.update(
+                self.unsubscribe_strategy.headers(notification.user_id)
+            )
+        return EmailEnvelope(
+            recipient=recipient,
+            subject=subject,
+            body_text=body_text,
+            body_html=body_html,
+            headers=headers,
         )
 
 
