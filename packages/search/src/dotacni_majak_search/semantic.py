@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import math
+import re
 from dataclasses import dataclass
 from typing import Protocol, Sequence
 
@@ -84,6 +87,21 @@ class VectorBudgetUsage:
 
 class VectorBudgetExceeded(RuntimeError):
     pass
+
+
+class EmbeddingError(RuntimeError):
+    """Base exception for embedding provider failures.
+
+    Covers connection errors, HTTP failures, API rejections, and
+    dimension validation problems.  Any ``EmbeddingError`` or
+    ``EmbeddingTimeoutError`` raised by a provider is caught by
+    :class:`SemanticSearchService` and converted to an explicit
+    unavailable result rather than crashing the search request.
+    """
+
+
+class EmbeddingTimeoutError(EmbeddingError):
+    """Raised when an embedding provider call exceeds its deadline."""
 
 
 class VectorBudgetManager:
@@ -172,6 +190,43 @@ class InMemoryCosineIndex:
     @property
     def vector_count(self) -> int:
         return len(self._vectors)
+
+
+class DeterministicEmbeddingProvider:
+    """Deterministic, zero-cost embedding provider for tests and local development.
+
+    Generates embeddings by hashing input text into a fixed-size,
+    L2-normalized vector.  The same text always produces the same vector,
+    and texts with overlapping tokens share higher cosine similarity.
+
+    No external dependencies or network calls are required.  This makes it
+    suitable as the default provider when no real embedding service is
+    configured, so the semantic pipeline can be exercised end-to-end in CI
+    and local development without credentials or billing.
+
+    .. note::
+        This provider is **not** semantically meaningful.  It exists so
+        tests and local development can exercise the full semantic pipeline
+        without depending on a real embedding service.  For test cases
+        that need precise control over similarity, supply a dedicated
+        mapping provider (see :class:`EmbeddingProvider` protocol).
+    """
+
+    def __init__(self, dimensions: int = 384) -> None:
+        if dimensions < 1:
+            raise ValueError("dimensions must be >= 1")
+        self._dimensions = dimensions
+
+    @property
+    def name(self) -> str:
+        return f"deterministic({self._dimensions}d)"
+
+    @property
+    def dimensions(self) -> int:
+        return self._dimensions
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        return [_deterministic_vector(text, self._dimensions) for text in texts]
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,6 +330,77 @@ class SemanticSearchService:
                 )
 
 
+class TimeoutEmbeddingProvider:
+    """Wraps an :class:`EmbeddingProvider` with an explicit async deadline.
+
+    On timeout raises :class:`EmbeddingTimeoutError`.  Other exceptions
+    from the delegate are propagated unchanged so that
+    :class:`SemanticSearchService` can convert them to unavailable results.
+    """
+
+    def __init__(self, delegate: EmbeddingProvider, timeout: float) -> None:
+        if timeout <= 0:
+            raise ValueError("timeout must be > 0")
+        self._delegate = delegate
+        self._timeout = timeout
+
+    @property
+    def name(self) -> str:
+        return f"timeout({self._delegate.name}, {self._timeout}s)"
+
+    @property
+    def dimensions(self) -> int:
+        return self._delegate.dimensions
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        try:
+            return await asyncio.wait_for(
+                self._delegate.embed(texts),
+                timeout=self._timeout,
+            )
+        except asyncio.TimeoutError as exc:
+            raise EmbeddingTimeoutError(
+                f"embedding provider {self._delegate.name} "
+                f"timed out after {self._timeout}s"
+            ) from exc
+
+
+class FallbackEmbeddingProvider:
+    """Embedding provider with primary/fallback semantics.
+
+    Tries the primary provider first.  If it raises any exception, falls
+    back to the secondary provider.  Both providers must report the same
+    dimensions to avoid silent index pollution.
+    """
+
+    def __init__(
+        self,
+        primary: EmbeddingProvider,
+        fallback: EmbeddingProvider,
+    ) -> None:
+        if primary.dimensions != fallback.dimensions:
+            raise ValueError(
+                f"primary dimensions ({primary.dimensions}) "
+                f"must match fallback dimensions ({fallback.dimensions})"
+            )
+        self._primary = primary
+        self._fallback = fallback
+
+    @property
+    def name(self) -> str:
+        return f"fallback({self._primary.name} -> {self._fallback.name})"
+
+    @property
+    def dimensions(self) -> int:
+        return self._fallback.dimensions
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        try:
+            return await self._primary.embed(texts)
+        except Exception:
+            return await self._fallback.embed(texts)
+
+
 def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     if len(a) != len(b):
         raise ValueError("vectors must have equal dimensions")
@@ -284,3 +410,29 @@ def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
     if norm_a == 0 or norm_b == 0:
         return 0.0
     return dot / (norm_a * norm_b)
+
+
+_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+def _deterministic_vector(text: str, dimensions: int) -> list[float]:
+    """Produce a deterministic, L2-normalized vector from ``text``.
+
+    Each token in the text contributes to one or two dimensions via a
+    hash, so texts with overlapping tokens share higher cosine similarity.
+    Returns a zero vector for empty/whitespace-only text.
+    """
+    vec = [0.0] * dimensions
+    tokens = _TOKEN_RE.findall(text.casefold()) if text else []
+    for token in tokens:
+        digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
+        idx_a = int.from_bytes(digest[:4], "big") % dimensions
+        idx_b = int.from_bytes(digest[4:8], "big") % dimensions
+        weight = 1.0 / (1 + (digest[0] % 4))
+        vec[idx_a] += weight
+        if idx_a != idx_b:
+            vec[idx_b] -= weight * 0.5
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm > 0:
+        vec = [x / norm for x in vec]
+    return vec

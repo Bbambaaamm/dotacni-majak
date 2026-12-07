@@ -21,7 +21,12 @@ from .ranking import (
     ontology_overlap,
 )
 from .semantic import (
+    EmbeddingError,
     EmbeddingProvider,
+    EmbeddingTimeoutError,
+    DeterministicEmbeddingProvider,
+    TimeoutEmbeddingProvider,
+    FallbackEmbeddingProvider,
     InMemoryCosineIndex,
     SearchProfile,
     SemanticHit,
@@ -34,6 +39,7 @@ from .semantic import (
     VectorBudgetManager,
     VectorBudgetUsage,
 )
+from .providers import WorkersAIEmbeddingProvider
 
 __all__ = [
     "OntologyIndex",
@@ -48,6 +54,12 @@ __all__ = [
     "build_fts_query",
     "SearchProfile",
     "EmbeddingProvider",
+    "EmbeddingError",
+    "EmbeddingTimeoutError",
+    "DeterministicEmbeddingProvider",
+    "TimeoutEmbeddingProvider",
+    "FallbackEmbeddingProvider",
+    "WorkersAIEmbeddingProvider",
     "SemanticVector",
     "SemanticHit",
     "SemanticIndex",
