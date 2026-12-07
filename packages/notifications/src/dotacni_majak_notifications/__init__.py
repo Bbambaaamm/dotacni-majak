@@ -15,10 +15,29 @@ from .service import (
     WebPushProvider,
     WebPushSubscription,
 )
+from .email import (
+    BounceHandler,
+    DefaultUnsubscribeStrategy,
+    EmailDeliveryResult,
+    EmailEnvelope,
+    EmailProvider,
+    EmailTemplate,
+    InMemoryBounceRegistry,
+    LocalEmailSink,
+    UnsubscribeStrategy,
+)
 
 __all__ = [
+    "BounceHandler",
     "DeadlineReminderPlanner",
+    "DefaultUnsubscribeStrategy",
+    "EmailDeliveryResult",
+    "EmailEnvelope",
+    "EmailProvider",
+    "EmailTemplate",
+    "InMemoryBounceRegistry",
     "InMemoryNotificationRepository",
+    "LocalEmailSink",
     "Notification",
     "NotificationChannel",
     "NotificationComposer",
@@ -30,6 +49,7 @@ __all__ = [
     "NotificationType",
     "PushDeliveryResult",
     "PushPayload",
+    "UnsubscribeStrategy",
     "WebPushProvider",
     "WebPushSubscription",
 ]

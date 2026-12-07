@@ -32,7 +32,7 @@
         "DEADLINE_REMINDER"
       ]
     },
-    "channel": {"enum": ["IN_APP","WEB_PUSH"]},
+    "channel": {"enum": ["IN_APP","WEB_PUSH","EMAIL"]},
     "severity": {"enum": ["INFO","IMPORTANT","CRITICAL"]},
     "title": {"type": "string", "minLength": 1},
     "body": {"type": "string", "minLength": 1},
