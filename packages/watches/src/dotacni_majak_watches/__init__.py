@@ -9,6 +9,11 @@ from .matcher import (
     WatchMatchStatus,
     WatchType,
 )
+from .repository import (
+    SqliteWatchMatchRepository,
+    SqliteWatchRepository,
+    migrate_watches,
+)
 
 __all__ = [
     "CandidateEvaluation",
@@ -20,4 +25,8 @@ __all__ = [
     "WatchMatchResult",
     "WatchMatchStatus",
     "WatchType",
+    # persistence
+    "SqliteWatchMatchRepository",
+    "SqliteWatchRepository",
+    "migrate_watches",
 ]
