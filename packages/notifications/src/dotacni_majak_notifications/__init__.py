@@ -1,6 +1,8 @@
 from .service import (
     DeadlineReminderPlanner,
+    DeadlineReminderScheduler,
     InMemoryNotificationRepository,
+    InMemoryWatchDeadlineRepository,
     Notification,
     NotificationChannel,
     NotificationComposer,
@@ -12,13 +14,17 @@ from .service import (
     NotificationType,
     PushDeliveryResult,
     PushPayload,
+    WatchDeadline,
+    WatchDeadlineRepository,
     WebPushProvider,
     WebPushSubscription,
 )
 
 __all__ = [
     "DeadlineReminderPlanner",
+    "DeadlineReminderScheduler",
     "InMemoryNotificationRepository",
+    "InMemoryWatchDeadlineRepository",
     "Notification",
     "NotificationChannel",
     "NotificationComposer",
@@ -30,6 +36,8 @@ __all__ = [
     "NotificationType",
     "PushDeliveryResult",
     "PushPayload",
+    "WatchDeadline",
+    "WatchDeadlineRepository",
     "WebPushProvider",
     "WebPushSubscription",
 ]
