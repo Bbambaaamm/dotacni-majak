@@ -806,6 +806,26 @@ class TrustedLocalPublishTest(unittest.TestCase):
             self.assertEqual(seen, later.isoformat())
             self.assertEqual(first, self.at.isoformat())
 
+    def test_source_run_completes_when_discovery_total_equals_published(self):
+        summary = publish_grants_to_local_d1(
+            [self.grant()], raw_dir=self.raw_dir, persist_root=self.persist,
+            adapter_version="test-adapter-1.0", now=self.at,
+            discovered_count=1, discovery_total=1,
+            collection_error_count=0,
+            coverage_scope="PUBLIC_LISTING", coverage_limit=1,
+        )
+        with sqlite3.connect(self.database) as connection:
+            row = connection.execute(
+                "SELECT status,records_seen,error_count FROM source_runs WHERE id=?",
+                (summary.source_run_id,),
+            ).fetchone()
+            self.assertEqual(row, ("COMPLETED", 1, 0))
+            scope = connection.execute(
+                "SELECT scope,record_limit,records_published FROM source_run_coverage WHERE run_id=?",
+                (summary.source_run_id,),
+            ).fetchone()
+            self.assertEqual(scope, ("PUBLIC_LISTING", 1, 1))
+
     def test_source_run_marks_partial_when_discovery_total_exceeds_published(self):
         # KHK full listing has 222 public items; a partial run may publish only
         # 200.  That must not be recorded as a complete 200/200 coverage claim.
