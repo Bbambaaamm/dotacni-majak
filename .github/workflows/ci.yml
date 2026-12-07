@@ -199,6 +199,9 @@ jobs:
       - name: Validate ontology data
         run: python3 scripts/validate_ontology.py
 
+      - name: Validate ontology impact on golden dataset
+        run: python3 scripts/ontology_impact_report.py
+
       - name: Run foundation tests
         run: python3 -m unittest discover -s tests/python -p 'test_*.py'
 
