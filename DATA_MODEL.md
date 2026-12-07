@@ -61,7 +61,7 @@ Interní condition result: PASS / FAIL / UNKNOWN / ERROR / NOT_APPLICABLE.
 Veřejný result: ELIGIBLE / LIKELY_ELIGIBLE / NEEDS_INFORMATION / INELIGIBLE / NEEDS_REVIEW.
 
 ## Users/projects
-- `applicant_types` — verzovatelná hierarchie typů žadatelů; v canonical v1 koexistuje s legacy `ApplicantProfile.applicantType` enumem kvůli kompatibilitě
+- `applicant_types` — verzovatelná hierarchie typů žadatelů; v canonical v1 koexistuje s legacy `ApplicantProfile.applicantType` enumem kvůli kompatibilitě. Semencována migrací `0028_seed_reference_data.sql` (#227); kódy jsou zrcadleny v `dotacni_majak_ingestion.reference`.
 - `applicant_profiles` — často filtrované profilové údaje; `fieldSources` drží provenance/verification metadata po poli
 - `applicant_attribute_values` — řídké dynamické atributy navázané na AttributeDefinition, včetně valueType/sourceKind/verificationStatus
 - `projects`
