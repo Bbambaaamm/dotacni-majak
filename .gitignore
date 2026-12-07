@@ -17,5 +17,8 @@ build/
 packages/canonical-schema/generated/
 tsconfig.tsbuildinfo
 
+# TypeScript build artifacts
+*.tsbuildinfo
+
 # Local live source snapshots/imports
 .local/
