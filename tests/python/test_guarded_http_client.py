@@ -52,6 +52,29 @@ class GuardedHttpClientTest(unittest.IsolatedAsyncioTestCase):
         finally:
             await client.aclose()
 
+    async def test_ca_bundle_is_accepted_and_mutually_exclusive(self):
+        bundle = ROOT / "certs" / "pak-harica.pem"
+        self.assertTrue(bundle.exists(), f"missing CA bundle: {bundle}")
+        client = GuardedHttpClient(
+            allowed_hosts={"example.com"},
+            ca_bundle=str(bundle),
+            resolver=public_resolver,
+            sleeper=no_sleep,
+        )
+        try:
+            self.assertIsNotNone(client._client)
+        finally:
+            await client.aclose()
+
+        with self.assertRaises(ValueError):
+            GuardedHttpClient(
+                allowed_hosts={"example.com"},
+                ca_bundle=str(bundle),
+                transport=httpx.MockTransport(
+                    lambda request: httpx.Response(200, request=request)
+                ),
+            )
+
     async def test_rejects_non_allowlisted_host(self):
         client = GuardedHttpClient(
             allowed_hosts={"example.com"},

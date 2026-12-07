@@ -1,6 +1,21 @@
 import type { D1DatabaseLike } from "./env";
 import { expandIntentTerms } from "./ontology";
 
+// These introductions describe the speaker and the request, rather than the project.
+// A named applicant is removed only when it introduces a finite request verb.
+const APPLICANT = /^(?:(?:jsme|jsem|naše|náš)\s+)?(obec|město|firma|podnik|spolek|škola|občan|organizace)\s+(?:a\s+)?/iu;
+const REQUEST_VERB = /^(?:chce(?:me)?|chci|chtějí|hodlá(?:me)?|plánuje(?:me)?|plánuji|hledá(?:m(?:e)?)?|potřebuje(?:me)?|potřebuji)\s+/iu;
+const FUNDING_FOR = /^(?:získat\s+)?(?:finanční\s+)?(?:podporu|dotaci|dotace|příspěvek|financování)\s+(?:na|pro)\s+/iu;
+const BUILD_PROJECT = /^(?:vybudovat|vybudování|postavit|výstavbu)\s+/iu;
+
+function projectDescription(intent: string) {
+  const applicant = APPLICANT.exec(intent);
+  const predicate = intent.slice(applicant?.[0].length ?? 0);
+  const verb = REQUEST_VERB.exec(predicate);
+  const description = verb ? predicate.slice(verb[0].length) : intent;
+  return { subject: description.replace(FUNDING_FOR, "").replace(BUILD_PROJECT, ""), actor: verb ? applicant?.[1] : undefined };
+}
+
 const TOKEN_RE = /[\p{L}\p{N}]+/gu;
 const ACTIVE_STATUSES = ["OPEN", "PLANNED", "ANNOUNCED"] as const;
 const INSTRUMENT_TYPES = ["GRANT", "LOAN", "GUARANTEE", "EQUITY", "MIXED", "OTHER"] as const;
@@ -18,6 +33,7 @@ export interface GrantSearchResult {
   providerName: string;
   officialDetailUrl: string | null;
   matchKind: "DIRECT" | "ONTOLOGY";
+  matchedExcerpt?: string;
 }
 
 export interface GrantSearchResponse {
@@ -57,6 +73,7 @@ interface SearchRow {
   submission_close_at: string | null;
   provider_name: string;
   official_detail_url: string | null;
+  matched_excerpt?: string;
   rank: number;
 }
 
@@ -220,6 +237,10 @@ export function buildExpandedFtsQuery(terms: readonly string[]): string {
   return [...new Set(clauses)].slice(0, 16).join(" OR ");
 }
 
+// FTS5 chooses a window containing query hits across all indexed text fields.
+// Retain a length sentinel so an unusually long token never yields a truncated quote.
+const MATCHED_EXCERPT = "substr(snippet(grant_search_fts, -1, '', '', ' … ', 14), 1, 321) AS matched_excerpt";
+
 async function queryFts(
   db: D1DatabaseLike,
   query: string,
@@ -247,6 +268,7 @@ async function queryFts(
       d.submission_close_at,
       p.name AS provider_name,
       v.official_detail_url,
+      ${MATCHED_EXCERPT},
       bm25(grant_search_fts, 0.0, 4.0, 1.5, 3.0, 1.5, 2.5) AS rank
     FROM grant_search_fts
     JOIN grant_search_documents d
@@ -302,6 +324,7 @@ async function queryDateSorted(
       v.captured_at, v.verification_status,
       d.submission_close_at, julianday(d.submission_close_at) AS close_sort,
       p.name AS provider_name, v.official_detail_url,
+      ${MATCHED_EXCERPT},
       bm25(grant_search_fts, 0.0, 4.0, 1.5, 3.0, 1.5, 2.5) AS rank,
       ${phase} AS match_phase
     FROM grant_search_fts
@@ -342,6 +365,7 @@ async function queryDateSorted(
 }
 
 function toResult(row: SearchRow, matchKind: "DIRECT" | "ONTOLOGY"): GrantSearchResult {
+  const excerpt = row.matched_excerpt;
   return {
     grantCallVersionId: row.grant_call_version_id,
     grantCallId: row.grant_call_id,
@@ -354,6 +378,7 @@ function toResult(row: SearchRow, matchKind: "DIRECT" | "ONTOLOGY"): GrantSearch
     providerName: row.provider_name,
     officialDetailUrl: row.official_detail_url,
     matchKind,
+    ...(excerpt && excerpt.length <= 320 && excerpt.trim() ? { matchedExcerpt: excerpt.trim() } : {}),
   };
 }
 
@@ -454,11 +479,14 @@ export async function searchGrants(
     WHERE d.status IN ('OPEN', 'PLANNED', 'ANNOUNCED')
   ) AS count`).first<{ count: number }>();
   const indexState = (countRow?.count ?? 0) > 0 ? "READY" : "EMPTY";
+  const project = projectDescription(intent);
+  const { groups: termGroups, contextualActor } = expandIntentTerms(project.subject, project.actor);
+  const expandedTerms = termGroups.flat();
   if (indexState === "EMPTY") {
     return {
       intent,
       results: [],
-      expandedTerms: expandIntentTerms(intent),
+      expandedTerms,
       indexState,
       nextCursor: null,
       facets: cursor ? null : { status: { OPEN: 0, PLANNED: 0, ANNOUNCED: 0 },
@@ -466,9 +494,8 @@ export async function searchGrants(
     };
   }
 
-  const expandedTerms = expandIntentTerms(intent);
-  const directQuery = buildDirectFtsQuery(intent);
-  const expandedQuery = buildExpandedFtsQuery(expandedTerms);
+  const directQuery = buildDirectFtsQuery(contextualActor ? `${contextualActor} ${project.subject}` : project.subject);
+  const expandedQuery = termGroups.map((terms) => `(${buildExpandedFtsQuery(terms)})`).join(" AND ");
   const facets = cursor ? null : await queryFacets(db, directQuery, expandedQuery,
     status, deadline, provider, closesFrom, closesBy, instrument, projectBudgetCzk);
   if (sort !== "RELEVANCE") {

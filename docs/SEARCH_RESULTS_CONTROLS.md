@@ -1,5 +1,9 @@
 # Výsledky vyhledávání — globální stav, dostupnost termínu, datum uzávěrky a přesný poskytovatel (#400)
 
+## Hledání podle popisu projektu
+
+Formulář i odpověď API zachovají zadanou větu. U dotazu „Obec chce vybudovat protipovodňová opatření“ fulltext hledá slova „protipovodňová opatření“. U žádosti o výrobu rozšiřuje synonyma činnosti a současně požaduje hledaný výrobek. Výraz „cyklostezka“ může přiřadit k infrastruktuře pro cyklistickou dopravu. Samotné slovo „doprava“ uvnitř tohoto výrazu nestačí pro zařazení jiné dopravní výzvy. U obecného vybavení školy může být součástí tematické shody i zmínka o škole. Způsobilost žadatele se posuzuje zvlášť.
+
 ## Pořadí přímých a širších shod v relevanci (#400, dílčí slice)
 
 Search API vrací při výchozím `RELEVANCE` všechny přímé tematické shody před širšími ontologickými shodami, i přes hranici cursor stránky. Klient odmítne úspěšnou odpověď, která po kartě „Nalezeno přes širší význam“ znovu předstírá přímou shodu: na první stránce neukáže žádnou z karet, při pokračování ponechá dřívější karty a původní cursor pro retry. Platný přechod `DIRECT → ONTOLOGY` je zachován; pro `DEADLINE`/`DEADLINE_LATEST` se pořadí fází nekontroluje, protože termíny globálně prokládají obě fáze. Jde jen o kontrolu kontraktu vrácené stránky, nikoli o záruku způsobilosti nebo snapshotu indexu. Unit test pokrývá obě stránky a výjimku pro datum; mobilní browser test jednorázově změní odpověď skutečného D1/API a úspěšný retry znovu ověří proti nezměněnému API, axe a reflow.

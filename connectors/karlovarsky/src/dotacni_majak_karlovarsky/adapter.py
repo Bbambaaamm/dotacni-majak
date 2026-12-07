@@ -43,7 +43,10 @@ _EXCLUDED_PATHS = {
     "/dotace/dulezite-informace-pro-zadatele-o-dotace-z-rozpoctu-karlovarskeho-kraje",
     "/dotace/postup-pro-podani-elektronicke-zadosti",
     "/dotace/caste-dotazy",
+    "/dotace/caste-dotazy-faq",
     "/dotace/informace-pro-zadatele",
+    "/dotace/dotace-0",
+    "/dotace/postup-pro-podani-elektronicke-casti-zadosti",
 }
 
 

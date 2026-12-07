@@ -17,7 +17,7 @@ from dotacni_majak_ingestion.normalization import (
     record_content_hash,
 )
 from dotacni_majak_nsa import NsaAdapter
-from local_trusted_publish import publish_grants_to_local_d1
+from local_trusted_publish import observe_collection, publish_grants_to_local_d1
 
 
 _NORMALIZER = NsaGrantNormalizer()
@@ -50,7 +50,8 @@ async def collect(limit: int | None, raw_dir: Path):
 
 async def async_main(args: argparse.Namespace) -> None:
     raw_dir = Path(args.raw_dir).resolve()
-    grants, failures, discovered = await collect(args.limit, raw_dir)
+    with observe_collection(args.db_root, NsaAdapter.descriptor):
+        grants, failures, discovered = await collect(args.limit, raw_dir)
     summary = publish_grants_to_local_d1(
         grants,
         raw_dir=raw_dir,
@@ -59,6 +60,8 @@ async def async_main(args: argparse.Namespace) -> None:
         now=datetime.now(timezone.utc),
         discovered_count=discovered,
         collection_error_count=len(failures),
+        coverage_scope="PUBLIC_LISTING",
+        coverage_limit=args.limit,
     )
 
     print(f"DB={summary.database_path}")

@@ -11,6 +11,8 @@ sys.path.insert(0, str(ROOT / "connectors" / "optak" / "src"))
 sys.path.insert(0, str(ROOT / "pipelines" / "ingestion" / "src"))
 
 from dotacni_majak_ingestion.snapshot import LocalRawSnapshotStore
+sys.path.insert(0, str(ROOT / "scripts"))
+from local_ingest_programme import ProgrammeNormalizer, LocalOpTakAdapter
 from dotacni_majak_optak import OpTakAdapter
 from dotacni_majak_source_sdk import AdapterContext, GuardedHttpClient
 
@@ -73,11 +75,12 @@ class OpTakAdapterTest(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             client, ctx = await self.context(tmp)
             try:
-                page = await OpTakAdapter().discover(ctx, None)
+                page = await LocalOpTakAdapter().discover(ctx, None)
             finally:
                 await client.aclose()
 
         self.assertEqual(page.total_hint, 3)
+        self.assertEqual([i.native_status_hint for i in page.items], ["OPEN", "OPEN", "CLOSED"])
         statuses = {item.title_hint: item.native_status_hint for item in page.items}
         self.assertEqual(statuses["Poradenství – výzva III"], "OPEN")
         self.assertEqual(
@@ -101,6 +104,19 @@ class OpTakAdapterTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNotNone(record)
         self.assertEqual(record.native_status, "OPEN")
+        grant = ProgrammeNormalizer(adapter).normalize(item, record, ctx.now)
+        grant.validate()
+        self.assertEqual(grant.submission_close_at, "2027-02-01T09:00:00+00:00")
+        self.assertEqual(grant.raw_snapshot_id, record.snapshot_ids[0])
+        self.assertIn("certifikaci", grant.summary)
+        self.assertTrue(grant.document_links)
+        missing = record.model_copy(update={"raw_fields": {**record.raw_fields, "detailStatus": "UNKNOWN"}})
+        with self.assertRaisesRegex(ValueError, "declare"):
+            ProgrammeNormalizer(adapter).normalize(item, missing, ctx.now)
+        index = item.model_copy(update={"detail_url": "https://apiagentura.gov.cz/cs/podporovane-aktivity-optak/"})
+        with self.assertRaisesRegex(ValueError, "programme-call"):
+            ProgrammeNormalizer(adapter).normalize(index, record.model_copy(update={"detail_url": index.detail_url}), ctx.now)
+
         self.assertIn("malé a střední podniky", record.raw_fields["eligibleApplicantsText"])
         self.assertEqual(record.raw_fields["supportRateMaxPercent"], 50.0)
         self.assertEqual(record.raw_fields["projectCostMinCzk"], 100_000)

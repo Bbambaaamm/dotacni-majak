@@ -120,7 +120,7 @@ class KhkAdapterTest(unittest.IsolatedAsyncioTestCase):
             row for row in self.seen
             if row[1].endswith("/GetProjectSubprojectCollection")
         )
-        self.assertEqual(post[2], {"year": ["2027", "2026"]})
+        self.assertEqual(post[2], {"year": ["2025", "2026", "2027"]})
         self.assertTrue(investment.metadata["discoverySnapshotId"])
 
     async def test_detail_normalizes_public_finance_and_applicants(self):
@@ -161,6 +161,7 @@ class KhkAdapterTest(unittest.IsolatedAsyncioTestCase):
             "2026-12-11T11:00:00+00:00",
         )
         self.assertEqual(len(record.snapshot_ids), 3)
+        self.assertEqual(record.raw_fields["regionCode"], "CZ052")
 
     async def test_document_collection_is_preserved_without_guessing_url(self):
         with tempfile.TemporaryDirectory() as tmp:

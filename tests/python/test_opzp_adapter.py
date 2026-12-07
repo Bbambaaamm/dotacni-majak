@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import httpx
 
@@ -10,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "connectors" / "opzp" / "src"))
 sys.path.insert(0, str(ROOT / "pipelines" / "ingestion" / "src"))
 
+sys.path.insert(0, str(ROOT / "scripts"))
+from local_ingest_opzp import OpzpGrantNormalizer
 from dotacni_majak_ingestion.snapshot import LocalRawSnapshotStore
 from dotacni_majak_opzp import OpzpAdapter
 from dotacni_majak_source_sdk import AdapterContext, GuardedHttpClient
@@ -124,14 +127,70 @@ class OpzpAdapterTest(unittest.IsolatedAsyncioTestCase):
             "Veřejnoprávní instituce",
             record.raw_fields["applicants"],
         )
-        self.assertIsNotNone(record.raw_fields["submissionOpenAt"])
-        self.assertIsNotNone(record.raw_fields["submissionCloseAt"])
+        self.assertEqual(record.raw_fields["submissionOpenAt"], "2026-03-04")
+        self.assertEqual(record.raw_fields["submissionCloseAt"], "2026-11-18")
         self.assertTrue(record.snapshot_ids)
         self.assertEqual(len(record.artifacts), 2)
         self.assertEqual(
             {artifact.role for artifact in record.artifacts},
             {"CALL_DOCUMENT", "GUIDELINES"},
         )
+
+    async def test_mixed_date_range_keeps_explicit_time_through_normalization(self):
+        detail = DETAIL.replace("4. 3. 2026 - 18. 11. 2026", "4. 3. 2026 – 18. 11. 2026 15:06:34")
+        with tempfile.TemporaryDirectory() as tmp, patch(__name__ + ".DETAIL", detail):
+            client, ctx = await self.make_context(tmp)
+            try:
+                adapter = OpzpAdapter()
+                item = (await adapter.discover(ctx, None)).items[0]
+                record = (await adapter.fetch_record(ctx, item)).record
+                grant = OpzpGrantNormalizer().normalize(item, record, ctx.now)
+            finally:
+                await client.aclose()
+        self.assertEqual(grant.submission_open_at, "2026-03-04")
+        self.assertEqual(grant.submission_close_at, "2026-11-18T14:06:34+00:00")
+
+    async def test_public_layout_publishes_only_scoped_text_and_declared_status(self):
+        html = DETAIL.replace(
+            "<h1>", '<div class="banner__title">'
+        ).replace("</h1>", "</div>").replace(
+            "<p>", '<div class="call__perex">'
+        ).replace("</p>", "</div>").replace(
+            "<h2>", '<div class="call__heading">'
+        ).replace("</h2>", "</div>").replace(
+            "Stav čerpání výzev</div>",
+            "Stav čerpání výzev</div><ul><li>Unrelated navigation</li></ul>",
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch(__name__ + ".DETAIL", html):
+            client, ctx = await self.make_context(tmp)
+            try:
+                adapter = OpzpAdapter()
+                item = (await adapter.discover(ctx, None)).items[0]
+                record = (await adapter.fetch_record(ctx, item)).record
+                grant = OpzpGrantNormalizer().normalize(item, record, ctx.now)
+                grant.validate()
+                raw = LocalRawSnapshotStore(tmp).load_by_snapshot_id(grant.raw_snapshot_id)
+                self.assertEqual(raw.sha256, grant.content_hash)
+                self.assertEqual(raw.source_url, str(item.detail_url))
+            finally:
+                await client.aclose()
+        self.assertEqual(grant.title, "108. výzva – Prevence a řízení antropogenních rizik")
+        self.assertEqual(len(grant.document_links), 2)
+        self.assertTrue(all(url.startswith("https://opzp.cz/") for _, url in grant.document_links))
+        self.assertTrue(any("Text výzvy" in title for title, _ in grant.document_links))
+        self.assertIn("monitoringu", grant.summary)
+        self.assertIn("Veřejnoprávní instituce", grant.applicant_types_text)
+        self.assertNotIn("Unrelated navigation", grant.applicant_types_text)
+        self.assertEqual(grant.status, "OPEN")
+        self.assertEqual(grant.currency_code, "CZK")
+        no_currency = record.model_copy(update={"raw_fields": {**record.raw_fields, "allocationCzk": None}})
+        grant = OpzpGrantNormalizer().normalize(item, no_currency, ctx.now)
+        grant.validate()
+        self.assertIsNone(grant.currency_code)
+        # A date-derived OPEN hint is deliberately insufficient.
+        no_status = record.model_copy(update={"raw_fields": {**record.raw_fields, "officialStatusText": None}})
+        with self.assertRaisesRegex(ValueError, "declared status"):
+            OpzpGrantNormalizer().normalize(item, no_status, ctx.now)
 
     async def test_artifact_is_snapshotted(self):
         with tempfile.TemporaryDirectory() as tmp:

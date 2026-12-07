@@ -35,7 +35,7 @@ class SqliteSearchProjection:
                  v.status, v.submission_close_at, g.canonical_code,
                  pr.name, p.name
                FROM grant_calls g
-               JOIN grant_call_versions v ON v.id=g.current_version_id
+               JOIN grant_call_versions v ON v.id=g.current_version_id AND v.grant_call_id=g.id
                JOIN programmes pr ON pr.id=g.programme_id
                JOIN providers p ON p.id=pr.provider_id
                WHERE g.id=?""",
@@ -45,20 +45,22 @@ class SqliteSearchProjection:
             raise KeyError(grant_call_id)
 
         version_id = str(row[0])
-        staged = self.connection.execute(
-            """SELECT payload_json
-               FROM canonical_staging_items
-               WHERE published_entity_id=?
-               ORDER BY published_at DESC, id DESC
-               LIMIT 1""",
+        publication = self.connection.execute(
+            """SELECT normalized_payload_json FROM grant_version_publications
+               WHERE version_id=?""",
             (version_id,),
         ).fetchone()
-        projection_fields: dict[str, object] = {}
-        if staged is not None:
-            loaded = json.loads(str(staged[0]))
-            if isinstance(loaded, dict):
-                projection_fields = loaded
+        if publication is None or publication[0] is None:
+            # There is no committed normalization input to replay for a
+            # legacy version. Preserve its existing projection byte-for-byte.
+            current_projection = self.connection.execute(
+                """SELECT 1 FROM grant_search_documents WHERE grant_call_version_id=?
+                   AND title=? AND summary=? AND status=? AND submission_close_at IS ?""",
+                (version_id, row[1], row[2], row[3], row[4]),
+            ).fetchone()
+            return SearchProjectionResult(grant_call_id, version_id, current_projection is not None)
 
+        projection_fields = json.loads(publication[0])
         supported = str(projection_fields.get("supported_activities") or "")
         eligible = str(projection_fields.get("eligible_costs") or "")
         supplied_keywords = str(projection_fields.get("keywords") or "")
@@ -131,4 +133,5 @@ class SqliteSearchProjection:
         )
         if not grant_call_id:
             raise ValueError("search reindex event has no grantCallId")
-        self.reindex_grant_call(grant_call_id, commit=commit)
+        if not self.reindex_grant_call(grant_call_id, commit=commit).indexed:
+            raise RuntimeError("Legacy search projection cannot be rebuilt without a trusted source refresh")

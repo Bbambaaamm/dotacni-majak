@@ -22,15 +22,15 @@ export interface AppRoute {
 export const routes: readonly AppRoute[] = [
   { id: "home", path: "/", label: "Domů" },
   { id: "search", path: "/hledat", label: "Najít podporu" },
+  { id: "how-it-works", path: "/jak-to-funguje", label: "Jak to funguje" },
+  { id: "coverage", path: "/pokryti", label: "Pokrytí zdrojů" },
+] as const;
+
+export const utilityRoutes: readonly AppRoute[] = [
   { id: "projects", path: "/projekty", label: "Moje projekty" },
   { id: "profile", path: "/profil", label: "Profil žadatele" },
   { id: "compare", path: "/porovnat", label: "Porovnat výzvy" },
   { id: "export-summary", path: "/export/regiony-2026", label: "Export přehledu" },
-] as const;
-
-export const utilityRoutes: readonly AppRoute[] = [
-  { id: "how-it-works", path: "/jak-to-funguje", label: "Jak to funguje" },
-  { id: "coverage", path: "/pokryti", label: "Pokrytí Majáku" },
   { id: "suggest-source", path: "/navrhnout-zdroj", label: "Navrhnout zdroj" },
   { id: "changelog", path: "/changelog", label: "Changelog" },
 ] as const;

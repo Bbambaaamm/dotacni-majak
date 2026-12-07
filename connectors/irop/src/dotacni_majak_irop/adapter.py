@@ -6,11 +6,13 @@ from datetime import datetime, time, timezone
 from io import BytesIO
 from pathlib import PurePosixPath
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 from openpyxl import load_workbook
+
+from dotacni_majak_source_sdk.source_dates import czech_source_date
 
 from dotacni_majak_source_sdk import (
     AdapterContext,
@@ -33,6 +35,8 @@ from dotacni_majak_source_sdk import (
 
 
 LISTING_URL = "https://irop.gov.cz/cs/vyzvy-2021-2027"
+_AJAX_LISTING_PATH = "/cs/systemove-stranky/ajax-pages/vyzvyajax2021new"
+_MAX_LISTING_PAGES = 30
 _ALLOWED_HOSTS = {"irop.gov.cz", "www.irop.gov.cz"}
 _LOCAL_TZ = ZoneInfo("Europe/Prague")
 
@@ -129,12 +133,19 @@ def _section_text(soup: BeautifulSoup, heading_text: str) -> str | None:
         if _clean(heading.get_text(" ", strip=True)).casefold() != target:
             continue
         parts: list[str] = []
-        for element in heading.find_all_next():
-            if element is not heading and element.name and re.fullmatch(r"h[1-6]", element.name):
-                break
-            if element.name not in {"p", "li", "tr"}:
+        for element in heading.next_siblings:
+            if isinstance(element, Comment):
                 continue
-            value = _clean(element.get_text(" ", strip=True))
+            if isinstance(element, NavigableString):
+                value = _clean(str(element))
+            elif isinstance(element, Tag):
+                if re.fullmatch(r"h[1-6]", element.name) or element.find(re.compile(r"^h[1-6]$")):
+                    break
+                if element.name in {"script", "style", "noscript"}:
+                    continue
+                value = _clean(element.get_text(" ", strip=True))
+            else:
+                continue
             if value and value not in parts:
                 parts.append(value)
         return "\n".join(parts) or None
@@ -211,11 +222,38 @@ def _listing_html_items(html: str) -> list[DiscoveryItem]:
     return sorted(items.values(), key=lambda item: item.external_id)
 
 
+def _more_listing(html: str, initial_count: int) -> tuple[str, int, int] | None:
+    soup = BeautifulSoup(html, "html.parser")
+    markers = soup.select("span.js-more")
+    if not markers:
+        if soup.select_one("ul.js-ajax-list, li.js-ajax-item") or initial_count >= 10:
+            raise RuntimeError("IROP listing has official cards but no usable pagination marker")
+        return None
+    if len(markers) != 1:
+        raise RuntimeError("IROP listing has ambiguous pagination markers")
+    marker = markers[0]
+    target = urlsplit(urljoin(LISTING_URL, marker.get("data-target", "")))
+    if (target.scheme != "https" or target.hostname not in _ALLOWED_HOSTS
+            or target.path.casefold() not in {_AJAX_LISTING_PATH, _AJAX_LISTING_PATH.removeprefix("/cs")}
+            or target.query or target.fragment or target.username or target.password or target.port):
+        raise RuntimeError("IROP listing has an unexpected pagination endpoint")
+    try:
+        count = int(marker["data-count"])
+        page = int(marker["data-page"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError("IROP listing has invalid pagination parameters") from exc
+    if not 1 <= count <= 50 or page != 2 or initial_count != count:
+        raise RuntimeError("IROP listing pagination does not match the first page")
+    return urlunsplit((target.scheme, target.netloc, _AJAX_LISTING_PATH, "", "")), count, page
+
+
 def _calendar_link(html: str) -> str | None:
     soup = BeautifulSoup(html, "html.parser")
     for anchor in soup.find_all("a", href=True):
         text = _clean(anchor.get_text(" ", strip=True)).casefold()
         href = urljoin(LISTING_URL, anchor["href"])
+        if urlsplit(href).scheme.casefold() == "javascript":
+            continue
         if "stáhnout kalendář" in text or "stahnout kalendar" in text:
             return href
         if href.casefold().endswith(".xlsx") and "kalend" in text:
@@ -256,6 +294,9 @@ def _xlsx_items(content: bytes) -> list[DiscoveryItem]:
 
 def _mime_hint(url: str) -> str | None:
     path = urlsplit(url).path.casefold()
+    # IROP serves named files through Kentico (e.g. /getmedia/.../text.pdf.aspx).
+    if path.startswith("/getmedia/") and path.endswith(".aspx"):
+        path = path.removesuffix(".aspx")
     if path.endswith(".pdf"):
         return "application/pdf"
     if path.endswith(".zip"):
@@ -333,7 +374,7 @@ class IropAdapter(SourceAdapter):
         max_concurrency=2,
         requests_per_second=0.5,
         disappearance_confirmation_runs=3,
-        adapter_version="0.1.0",
+        adapter_version="0.1.1",
     )
 
     async def healthcheck(self, ctx: AdapterContext) -> HealthReport:
@@ -370,6 +411,44 @@ class IropAdapter(SourceAdapter):
             for item in _listing_html_items(response.text)
         }
 
+        more = _more_listing(response.text, len(items))
+        if more is not None:
+            endpoint, count, next_page = more
+            previous_ids = set(items)
+            for page_number in range(next_page, _MAX_LISTING_PAGES + 1):
+                page_url = endpoint + "?" + urlencode({"count": count, "page": page_number})
+                page_response = await ctx.http.get(page_url)
+                if page_response.status_code != 200:
+                    raise RuntimeError(f"IROP listing page {page_number} returned HTTP {page_response.status_code}")
+                page_snapshot = self._snapshot(
+                    ctx,
+                    source_url=page_url,
+                    content=page_response.content,
+                    mime_type=page_response.headers.get("content-type", "text/html").split(";", 1)[0],
+                    headers=page_response.headers,
+                )
+                soup = BeautifulSoup(page_response.text, "html.parser")
+                cards = soup.select("ul.js-ajax-list > li.js-ajax-item")
+                page_items = _listing_html_items(page_response.text)
+                page_ids = {item.external_id for item in page_items}
+                if not cards or len(cards) != len(page_items) or len(cards) > count:
+                    raise RuntimeError(f"IROP listing page {page_number} cannot be parsed completely")
+                if page_ids == previous_ids:
+                    if page_number == next_page:
+                        raise RuntimeError("IROP listing repeated its first page without progress")
+                    break  # Official AJAX repeats the final full page indefinitely.
+                if page_ids & set(items):
+                    raise RuntimeError(f"IROP listing page {page_number} overlaps earlier pages")
+                for item in page_items:
+                    items[item.external_id] = item.model_copy(
+                        update={"metadata": {**item.metadata, "listing_snapshot_id": page_snapshot}}
+                    )
+                if len(page_items) < count:
+                    break
+                previous_ids = page_ids
+            else:
+                raise RuntimeError("IROP listing exceeded bounded pagination")
+
         calendar_url = _calendar_link(response.text)
         if calendar_url is not None:
             calendar_response = await ctx.http.get(calendar_url)
@@ -389,7 +468,6 @@ class IropAdapter(SourceAdapter):
                     metadata = {
                         **(existing.metadata if existing else {}),
                         **item.metadata,
-                        "listing_snapshot_id": listing_snapshot,
                         "calendar_snapshot_id": calendar_snapshot,
                         "calendar_url": calendar_url,
                     }
@@ -442,6 +520,11 @@ class IropAdapter(SourceAdapter):
         opens_text = _pair(pairs, "Zahájení příjmu žádostí")
         closes_text = _pair(pairs, "Ukončení příjmu žádostí")
         applicants = _pair(pairs, "Oprávnění žadatelé")
+        if not applicants:
+            label = soup.find(string=lambda value: value and value.strip().casefold() == "oprávnění žadatelé:")
+            value = label.find_next_sibling("span") if label is not None else None
+            if value is not None:
+                applicants = _clean(value.get_text(" ", strip=True)) or None
         general_info = _section_text(soup, "Obecné informace")
 
         allocation = None
@@ -461,6 +544,10 @@ class IropAdapter(SourceAdapter):
             native_status=_status(status_text) if status_text else (item.native_status_hint or "UNKNOWN"),
             raw_fields={
                 "programme": "IROP 2021–2027",
+                "detailTitle": title if h1 is not None else None,
+                "detailStatusText": status_text,
+                "detailOpenAt": czech_source_date(opens_text),
+                "detailCloseAt": czech_source_date(closes_text),
                 "callNumber": call_number,
                 "callType": call_type,
                 "applicationAccessAt": _parse_date(access_text).isoformat() if _parse_date(access_text) else None,

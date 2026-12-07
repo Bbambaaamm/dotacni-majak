@@ -238,13 +238,18 @@ class EuFundingTendersAdapter(SourceAdapter):
                 continue
 
             status = _field(record, "status")
-            deadline = _parse_datetime(_field(record, "deadlineDate"))
+            deadline_text = _field(record, "deadlineDate")
+            deadline = _parse_datetime(deadline_text)
             # SEDIA occasionally carries stale rows still marked open.
             # A past deadline cannot be surfaced as a current open opportunity.
             if (
                 status == STATUS_OPEN
                 and deadline is not None
-                and deadline < ctx.now.astimezone(timezone.utc)
+                and (
+                    deadline.date() < ctx.now.astimezone(timezone.utc).date()
+                    if len(deadline_text.strip()) == 10
+                    else deadline < ctx.now.astimezone(timezone.utc)
+                )
             ):
                 continue
 
@@ -253,7 +258,7 @@ class EuFundingTendersAdapter(SourceAdapter):
             )
             item_metadata = {
                 "reference": record.get("reference"),
-                "deadline": deadline.isoformat() if deadline else None,
+                "deadline": deadline_text.strip() if deadline is not None else None,
                 "source_status_code": status,
                 "source_type_code": _field(record, "type"),
                 "framework_programme": _field(record, "frameworkProgramme"),
@@ -394,6 +399,8 @@ class EuFundingTendersAdapter(SourceAdapter):
             updated_at=_parse_datetime(_first(meta.get("esDA_IngestDate"))),
             raw_fields={
                 "reference": matched.get("reference"),
+                "submissionOpenAt": _field(matched, "startDate"),
+                "submissionCloseAt": _field(matched, "deadlineDate"),
                 "summary": matched.get("summary"),
                 "url": matched.get("url"),
                 "metadata": meta,

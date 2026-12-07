@@ -6,9 +6,10 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urljoin, urlsplit
-from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
+
+from dotacni_majak_source_sdk.source_dates import czech_source_date, comparison_instant
 
 from dotacni_majak_source_sdk import (
     AdapterContext,
@@ -38,7 +39,6 @@ LISTING_URLS = (
 _CALL_LINK_RE = re.compile(r"/dotace/(?:vyzva-|\d+_\d+|[^/]*vyzva[^/]*)", re.I)
 _CALL_NUMBER_RE = re.compile(r"\b(?:Výzva\s*)?(\d{1,2})\s*/\s*(20\d{2})\b", re.I)
 _MONEY_RE = re.compile(r"([0-9][0-9\s\u00a0]*)\s*Kč\b", re.I)
-_LOCAL_TZ = ZoneInfo("Europe/Prague")
 
 
 def _clean(text: str) -> str:
@@ -56,19 +56,6 @@ def _call_number(text: str, url: str) -> str:
         return f"{int(slug_match.group(1)):02d}/{slug_match.group(2)}"
 
     return slug
-
-
-def _parse_local_datetime(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    value = _clean(value)
-    for fmt in ("%d. %m. %Y, %H:%M hod.", "%d. %m. %Y, %H:%M", "%d. %m. %Y"):
-        try:
-            parsed = datetime.strptime(value, fmt).replace(tzinfo=_LOCAL_TZ)
-            return parsed.astimezone(timezone.utc)
-        except ValueError:
-            continue
-    return None
 
 
 def _heading_value(soup: BeautifulSoup, label: str) -> str | None:
@@ -328,13 +315,13 @@ class NsaAdapter(SourceAdapter):
         closes_text = _heading_value(soup, "UKONČENÍ PŘÍJMU ŽÁDOSTÍ")
         allocation_text = _heading_value(soup, "ALOKACE")
 
-        announced_at = _parse_local_datetime(announced_text)
-        opens_at = _parse_local_datetime(opens_text)
-        closes_at = _parse_local_datetime(closes_text)
+        announced_at = czech_source_date(announced_text)
+        opens_at = czech_source_date(opens_text)
+        closes_at = czech_source_date(closes_text)
         status = _native_status(
             body_text=body_text,
-            starts_at=opens_at,
-            ends_at=closes_at,
+            starts_at=comparison_instant(opens_at),
+            ends_at=comparison_instant(closes_at, closing=True),
             now=ctx.now,
         )
 
@@ -356,11 +343,11 @@ class NsaAdapter(SourceAdapter):
             detail_url=item.detail_url,
             native_title=title,
             native_status=status,
-            published_at=announced_at,
+            published_at=comparison_instant(announced_at) if announced_at and "T" in announced_at else None,
             raw_fields={
-                "announcedAt": announced_at.isoformat() if announced_at else None,
-                "submissionOpenAt": opens_at.isoformat() if opens_at else None,
-                "submissionCloseAt": closes_at.isoformat() if closes_at else None,
+                "announcedAt": announced_at,
+                "submissionOpenAt": opens_at,
+                "submissionCloseAt": closes_at,
                 "allocationCzk": _allocation_czk(allocation_text),
                 "callType": call_type,
                 "descriptionText": description,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import datetime, time, timezone
+from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
@@ -30,6 +31,9 @@ from dotacni_majak_source_sdk import (
 
 INDEX_URL = "https://dotace.pardubickykraj.cz/grants"
 _ALLOWED_HOSTS = {"dotace.pardubickykraj.cz"}
+_CERT_BUNDLE = (
+    Path(__file__).resolve().parents[4] / "certs" / "pak-harica.pem"
+)
 _LOCAL_TZ = ZoneInfo("Europe/Prague")
 _DETAIL_RE = re.compile(
     r"^/grants/("
@@ -380,6 +384,7 @@ class PardubickyAdapter(SourceAdapter):
         requests_per_second=1.0,
         disappearance_confirmation_runs=3,
         adapter_version="0.1.0",
+        ca_bundle=str(_CERT_BUNDLE),
     )
 
     async def healthcheck(self, ctx: AdapterContext) -> HealthReport:
@@ -486,7 +491,20 @@ class PardubickyAdapter(SourceAdapter):
         soup = BeautifulSoup(response.text, "html.parser")
         body = _body_text(soup)
         heading = soup.find(["h1", "h2", "h3", "h4", "h5"])
-        title = _clean(heading.get_text(" ", strip=True)) if heading else (item.title_hint or item.external_id)
+        page_title = _clean(heading.get_text(" ", strip=True)) if heading else ""
+        title = _clean(item.title_hint or page_title or item.external_id)
+        title = re.sub(
+            r"^od\s+\d{1,2}\.\s*\d{1,2}\.\s*\d{4}\s+do\s+\d{1,2}\.\s*\d{1,2}\.\s*\d{4}\s+",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        )
+        title = re.sub(
+            r"\s+Př[eě]j[ií]t\s+na\s+detail\s*$",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        ).strip()
 
         opens, closes = _application_window(body)
         if opens is None:

@@ -67,10 +67,46 @@ requireSuccess(venvPython, [
   "-e",
   "connectors/nsa",
   "-e",
+  "connectors/plzensky",
+  "-e",
   "connectors/dotaceeu",
   "-e",
   "connectors/eu-funding",
+  "-e",
+  "connectors/opzp",
+  "-e",
+  "connectors/irop",
+  "-e",
+  "connectors/optak",
+  "-e",
+  "connectors/khk",
 ]);
+
+for (const region of [
+  "jihocesky",
+  "jihomoravsky",
+  "karlovarsky",
+  "liberecky",
+  "moravskoslezsky",
+  "olomoucky",
+  "pardubicky",
+  "plzensky",
+  "praha",
+  "stredocesky",
+  "ustecky",
+  "vysocina",
+  "zlinsky",
+]) {
+  requireSuccess(venvPython, [
+    "-m",
+    "pip",
+    "install",
+    "--disable-pip-version-check",
+    "-q",
+    "-e",
+    `connectors/${region}`,
+  ]);
+}
 
 const {
   args: euFundingArgs,
@@ -79,14 +115,107 @@ const {
 
 const sources = [
   {
+    code: "KHK",
+    command: ["scripts/local_ingest_khk.py"],
+    coverage: { mode: "full" },
+  },
+  // Regionální konektory: 13 generických regionálních profilů v
+  // pipelines/ingestion/src/dotacni_majak_ingestion/regional_sources.py.
+  // KHK má záměrně vlastní spustitelný script a izolovaný normalizer.
+  {
+    code: "JHC",
+    command: ["scripts/local_ingest_regional.py", "JHC"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "JMK",
+    command: ["scripts/local_ingest_regional.py", "JMK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "KVK",
+    command: ["scripts/local_ingest_regional.py", "KVK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "LBK",
+    command: ["scripts/local_ingest_regional.py", "LBK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "MSK",
+    command: ["scripts/local_ingest_regional.py", "MSK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "OLK",
+    command: ["scripts/local_ingest_regional.py", "OLK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "PAK",
+    command: ["scripts/local_ingest_regional.py", "PAK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "PLK",
+    command: ["scripts/local_ingest_regional.py", "PLK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "PRAHA",
+    command: ["scripts/local_ingest_regional.py", "PRAHA"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "STC",
+    command: ["scripts/local_ingest_regional.py", "STC"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "ULK",
+    command: ["scripts/local_ingest_regional.py", "ULK"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "VYS",
+    command: ["scripts/local_ingest_regional.py", "VYS"],
+    coverage: { mode: "full" },
+  },
+  {
+    code: "ZLK",
+    command: ["scripts/local_ingest_regional.py", "ZLK"],
+    coverage: { mode: "full" },
+  },
+  {
     code: "NSA",
     command: ["scripts/local_ingest_nsa.py"],
     coverage: { mode: "full" },
   },
   {
+    code: "PLK",
+    command: ["scripts/local_ingest_plzensky.py"],
+    coverage: { mode: "full" },
+  },
+  {
     code: "DOTACEEU",
     command: ["scripts/local_ingest_dotaceeu.py"],
-    coverage: { mode: "full" },
+    coverage: { mode: "partial", scope: "public_listing_and_available_calendar" },
+  },
+  {
+    code: "OPZP",
+    command: ["scripts/local_ingest_opzp.py"],
+    coverage: { mode: "partial", scope: "public_html_listing" },
+  },
+  {
+    code: "IROP",
+    command: ["scripts/local_ingest_programme.py", "IROP"],
+    coverage: { mode: "partial", scope: "public_listing_and_available_calendar" },
+  },
+  {
+    code: "OPTAK",
+    command: ["scripts/local_ingest_programme.py", "OPTAK", "--limit", "12"],
+    coverage: { mode: "partial", scope: "public_listing_open_first", limit: 12 },
   },
   {
     code: "EU_FT",

@@ -38,7 +38,7 @@ EXPECTED = {
     "description_contains": "technické zhodnocení sportovních zařízení",
     "submission_open_at": "2025-12-18T11:00:00+00:00",
     "submission_close_at": "2026-01-19T11:00:00+00:00",
-    "announced_at": "2025-11-13T23:00:00+00:00",
+    "announced_at": "2025-11-14",
     "artifact_roles": {
         "Aktuální znění Výzvy": "CALL_DOCUMENT",
         "Návod na vyplnění žádosti a další upozornění k Výzvě": "GUIDELINES",

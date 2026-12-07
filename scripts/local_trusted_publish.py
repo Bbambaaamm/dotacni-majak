@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import TYPE_CHECKING, Iterable
 from uuid import uuid4
 
 from dotacni_majak_ingestion.local_publish import SearchableGrant
@@ -16,16 +17,21 @@ from dotacni_majak_ingestion.sqlite_outbox import SqliteOutboxRepository
 from dotacni_majak_ingestion.trusted_ingest import TrustedGrantIngestor
 
 
+if TYPE_CHECKING:
+    from dotacni_majak_source_sdk import SourceDescriptor
+
+
 _REQUIRED_TABLES = {
     "source_registry",
     "source_runs",
     "canonical_staging_items",
+    "grant_version_publications",
     "grant_search_documents",
     "outbox_events",
 }
 _REQUIRED_INDEXES = {
     "idx_source_documents_identity",
-    "idx_grant_versions_call_content",
+    "idx_grant_versions_normalization",
 }
 
 
@@ -58,13 +64,13 @@ def _has_current_identity_schema(connection: sqlite3.Connection) -> bool:
         indexes["idx_source_documents_identity"].lower().split()
     )
     grant_version_index = " ".join(
-        indexes["idx_grant_versions_call_content"].lower().split()
+        indexes["idx_grant_versions_normalization"].lower().split()
     )
     return (
         "create unique index" in source_document_index
         and "source_id, document_type, source_url" in source_document_index
         and "create unique index" in grant_version_index
-        and "grant_call_id, content_hash" in grant_version_index
+        and "grant_call_id, content_hash, normalization_key" in grant_version_index
     )
 
 
@@ -95,7 +101,7 @@ def discover_local_d1_database(persist_root: str | Path) -> Path:
     if not matches:
         raise RuntimeError(
             "No fully migrated Dotační maják D1 SQLite database found under "
-            f"{root}; migrations through identity indexes 0025/0026 are required."
+            f"{root}; migrations through identity indexes 0025/0033 are required."
         )
     if len(matches) > 1:
         listing = ", ".join(str(path) for path in sorted(matches))
@@ -104,6 +110,29 @@ def discover_local_d1_database(persist_root: str | Path) -> Path:
             + listing
         )
     return matches[0]
+
+
+@contextmanager
+def observe_collection(persist_root: str | Path, descriptor: SourceDescriptor):
+    """Record a pre-publication exception, without touching last-known-good rows."""
+    try:
+        yield
+    except Exception as error:
+        try:
+            if descriptor.authority.value in {"OFFICIAL", "OFFICIAL_OPEN_DATA"}:
+                path = discover_local_d1_database(persist_root)
+                with closing(sqlite3.connect(path, timeout=30)) as db, db:
+                    db.execute(
+                        """INSERT INTO source_collection_failures(code, name, base_url, observed_at)
+                           VALUES (?, ?, ?, ?) ON CONFLICT(code) DO UPDATE SET
+                             name=excluded.name, base_url=excluded.base_url, observed_at=excluded.observed_at
+                           WHERE excluded.observed_at >= source_collection_failures.observed_at""",
+                        (descriptor.code, descriptor.name, str(descriptor.base_url),
+                         datetime.now(timezone.utc).isoformat()),
+                    )
+        except (OSError, sqlite3.Error, RuntimeError) as evidence_error:
+            error.add_note(f"Coverage observation unavailable: {evidence_error}")
+        raise
 
 
 def _assert_single_source(rows: list[SearchableGrant]) -> SearchableGrant:
@@ -230,7 +259,10 @@ def publish_grants_to_local_d1(
     adapter_version: str,
     now: datetime | None = None,
     discovered_count: int | None = None,
+    discovery_total: int | None = None,
     collection_error_count: int = 0,
+    coverage_scope: str | None = None,
+    coverage_limit: int | None = None,
 ) -> TrustedLocalPublishSummary:
     rows = list(grants)
     if not rows:
@@ -240,6 +272,12 @@ def publish_grants_to_local_d1(
         and discovered_count < len(rows) + collection_error_count
     ):
         raise ValueError("invalid source collection counts")
+    if discovery_total is not None and discovery_total < len(rows):
+        raise ValueError("discovery total must cover all published rows")
+    if coverage_limit is not None and (coverage_scope is None or coverage_limit < len(rows)):
+        raise ValueError("coverage limit must belong to a scope and cover all published rows")
+    if coverage_scope is not None and coverage_limit is None and discovery_total is not None:
+        coverage_limit = discovery_total
     source = _assert_single_source(rows)
 
     current = now or datetime.now(timezone.utc)
@@ -337,6 +375,13 @@ def publish_grants_to_local_d1(
                     )
                     delivered += 1
 
+        if coverage_scope is not None:
+            connection.execute(
+                """INSERT INTO source_run_coverage(run_id, scope, record_limit, records_published)
+                   VALUES (?, ?, ?, ?)""",
+                (source_run_id, coverage_scope, coverage_limit, len(rows)),
+            )
+
         connection.execute(
             """UPDATE source_runs
                SET finished_at=?, status=?, records_seen=?,
@@ -344,7 +389,10 @@ def publish_grants_to_local_d1(
                WHERE id=?""",
             (
                 timestamp,
-                "PARTIAL_FAILED" if collection_error_count else "COMPLETED",
+                "PARTIAL_FAILED"
+                if collection_error_count
+                or (discovery_total is not None and len(rows) < discovery_total)
+                else "COMPLETED",
                 discovered_count if discovered_count is not None else records_seen,
                 new_records,
                 changed_records,

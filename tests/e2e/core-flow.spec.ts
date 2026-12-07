@@ -1189,11 +1189,11 @@ test("captured OPEN stays distinct from current submit-ability in real D1 search
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  const preview = page.locator(".grant-preview");
-  await expect(preview.locator(".grant-preview__status")).toHaveText("Otevřeno v zachycené verzi");
-  await expect(preview).toContainText("Před podáním ověřte aktuální stav v oficiálním zdroji.");
-
-  await page.goto(`/hledat?intent=${encodeURIComponent(intent)}`);
+  const intentField = page.getByLabel("Co chcete uskutečnit?");
+  await intentField.fill(intent);
+  await intentField.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: intent, exact: true })).toBeVisible();
   const card = page.locator(".grant-card").filter({ has: page.getByRole("heading", { name: "E2E otevřená výzva — digitalizace obce" }) });
   await expect(card).toContainText("Otevřeno v zachycené verzi");
   await expect(card).toContainText("Před podáním ověřte aktuální stav v oficiálním zdroji.");
@@ -1262,7 +1262,7 @@ test("detail return keeps search intent, but direct deep links fall back safely"
   await expect(untrustedContext).toContainText("Pokud se výzva stále objevuje");
   await expect(untrustedContext).toContainText("jinak upravte hledání");
   await untrustedContext.getByRole("link", { name: "výsledcích hledání" }).click();
-  await expect(page.getByRole("heading", { name: "Maják může hledat dál." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pro tento záměr jsme nenašli výzvu." })).toBeVisible();
   await expect(page.locator(".grant-card")).toHaveCount(0);
 });
 
@@ -1496,15 +1496,10 @@ test("grant detail reports source presence without changing OPEN status", async 
     const heroAction = page.locator(".next-action");
     const stickyAction = page.locator(".sticky-action");
     for (const region of [heroAction, stickyAction]) {
-      if (scenario.id === 20) {
-        await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveClass(/button--primary/);
-      } else {
-        const verify = region.getByRole("link", { name: "Ověřit výzvu v oficiálním zdroji ↗" });
-        await expect(verify).toHaveClass(/button--primary/);
-        await expect(verify).toHaveAttribute("href", `https://example.invalid/e2e/page/${scenario.id}${scenario.id === 23 ? "-b" : ""}`);
-        await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveClass(/button--secondary/);
-        await expect(region.locator(".button--primary")).toHaveCount(1);
-      }
+      const verify = region.getByRole("link", { name: "Ověřit výzvu v oficiálním zdroji ↗" });
+      await expect(verify).toHaveClass(/button--primary/);
+      await expect(verify).toHaveAttribute("href", `https://example.invalid/e2e/page/${scenario.id}${scenario.id === 23 ? "-b" : ""}`);
+      await expect(region.locator(".button--primary")).toHaveCount(1);
     }
     if (scenario.id === 24) {
       await expect(sourcePanel.getByText("Výskyt u zdroje není známý: k výzvě nemáme zdrojový záznam.")).toBeVisible();
@@ -1556,7 +1551,7 @@ test("mixed source caution remains accurate on desktop with real D1/API", async 
     const verify = region.getByRole("link", { name: "Ověřit výzvu v oficiálním zdroji ↗" });
     await expect(verify).toHaveClass(/button--primary/);
     await expect(verify).toHaveAttribute("href", "https://example.invalid/e2e/page/23-b");
-    await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveClass(/button--secondary/);
+    await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveCount(0);
   }
   expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
@@ -1572,7 +1567,7 @@ test("mixed source caution remains accurate on desktop with real D1/API", async 
   await page.reload();
   for (const region of [page.locator(".next-action"), page.locator(".sticky-action")]) {
     await expect(region.getByRole("note")).toContainText("Ověřte aktuální stav přímo u poskytovatele");
-    await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveClass(/button--secondary/);
+    await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveCount(0);
     await expect(region.getByRole("link", { name: "Ověřit výzvu v oficiálním zdroji ↗" })).toHaveCount(0);
     await expect(region.locator(".button--primary")).toHaveCount(0);
   }
@@ -1597,7 +1592,7 @@ test("missing source offers offline verification when no call URL is safe", asyn
     await expect(page.getByRole("heading", { name: "E2E stránkování 21" })).toBeVisible();
     for (const region of [page.locator(".next-action"), page.locator(".sticky-action")]) {
       await expect(region.getByRole("note")).toContainText("Ověřte aktuální stav přímo u poskytovatele");
-      await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveClass(/button--secondary/);
+      await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveCount(0);
       await expect(region.locator("a[href*='example.invalid/provider'], a[href^='javascript:']")).toHaveCount(0);
       await expect(region.locator(".button--primary")).toHaveCount(0);
     }
@@ -1643,7 +1638,7 @@ test("source observation uses the latest instant across offsets in detail and wo
   expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
-  await page.locator(".next-action").getByRole("link", { name: "Přidat k projektu" }).click();
+  await page.getByRole("link", { name: "Přejít k projektu a ověřit známé podmínky" }).click();
   await page.getByRole("button", { name: "Vytvořit projekt" }).click();
   await expect(page.getByRole("heading", { name: "Příprava žádosti · Dotáhne" })).toBeVisible();
   const owner = await page.evaluate(() => JSON.parse(sessionStorage.getItem("dotacni-majak:active-project") || "null") as {
@@ -2296,10 +2291,10 @@ test("mobile pagination preserves a deliberate focus move during the final page"
   const busy = page.getByRole("button", { name: "Načítáme další výsledky…" });
   await expect(busy).toBeFocused();
   await busy.press("Enter"); // aria-disabled keeps focus but must not dispatch another request.
-  const watch = page.getByRole("link", { name: "Pohlídat tento záměr" });
-  await watch.focus();
+  const editIntent = page.getByRole("link", { name: "Změnit popis projektu" });
+  await editIntent.focus();
   await expect(page.locator(".grant-card")).toHaveCount(25);
-  await expect(watch).toBeFocused();
+  await expect(editIntent).toBeFocused();
   expect(cursorRequests).toBe(1);
 });
 
@@ -2952,7 +2947,7 @@ test("non-sport intent -> real API results -> filters -> detail -> provenance", 
     "href",
     "https://example.invalid/e2e/open-source",
   );
-  await expect(page.locator(".sticky-action").getByRole("link", { name: "Přidat k projektu" })).toBeVisible();
+  await expect(page.locator(".sticky-action").getByRole("link", { name: "Ověřit výzvu v oficiálním zdroji ↗" })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(finance.getByRole("link", { name: /Doklad financování/ })).toBeVisible();
   await expect(requirements.getByRole("link", { name: /Doklad požadavku/ })).toBeVisible();
@@ -3104,14 +3099,13 @@ test("OPEN non-grant detail offers project verification, not a grant promise", a
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/dotace/grant%3Ae2e%3Apage%3A24");
-  const projectLink = page.locator(".sticky-action").getByRole("link", { name: "Přidat k projektu" });
+  const projectLink = page.getByRole("link", { name: "Přejít k projektu a ověřit známé podmínky" });
   await expect(projectLink).toBeVisible();
-  await expect(projectLink).toHaveClass(/button--secondary/);
   await expect(projectLink).toHaveAttribute("href", /grantCallId=grant%3Ae2e%3Apage%3A24/);
   for (const region of [page.locator(".next-action"), page.locator(".sticky-action")]) {
     await expect(region.getByRole("link", { name: "Ověřit výzvu v oficiálním zdroji ↗" }))
       .toHaveAttribute("href", "https://example.invalid/e2e/page/24");
-    await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveClass(/button--secondary/);
+    await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveCount(0);
   }
   await expect(page.getByRole("link", { name: "Chci tuto dotaci" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Způsobilost pro váš projekt" })).toContainText("Osobní způsobilost zde není posouzena");
@@ -3122,7 +3116,7 @@ test("OPEN non-grant detail offers project verification, not a grant promise", a
 test("UNKNOWN applicant type -> one answer -> fresh D1 reevaluation stays non-definitive", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/dotace/grant%3Ae2e%3Aopen");
-  await page.locator(".next-action").getByRole("link", { name: "Přidat k projektu" }).click();
+  await page.getByRole("link", { name: "Přejít k projektu a ověřit známé podmínky" }).click();
   await page.getByRole("button", { name: "Vytvořit projekt" }).click();
   const eligibility = page.getByRole("region", { name: "Způsobilost pro vybranou výzvu" });
   await expect(eligibility.getByText("Chybí údaj pro posouzení (UNKNOWN)")).toBeVisible();
@@ -3164,7 +3158,7 @@ test("UNKNOWN applicant type -> one answer -> fresh D1 reevaluation stays non-de
 
 test("pending profile write blocks workspace switching until owner-wide update commits", async ({ page }) => {
   await page.goto("/dotace/grant%3Ae2e%3Aopen");
-  await page.locator(".next-action").getByRole("link", { name: "Přidat k projektu" }).click();
+  await page.getByRole("link", { name: "Přejít k projektu a ověřit známé podmínky" }).click();
   await page.getByRole("button", { name: "Vytvořit projekt" }).click();
   const eligibility = page.getByRole("region", { name: "Způsobilost pro vybranou výzvu" });
   await expect(eligibility.getByRole("status")).toContainText("Chybí údaj pro posouzení (UNKNOWN)");
@@ -3197,7 +3191,7 @@ test("pending profile write blocks workspace switching until owner-wide update c
 
 test("eligibility outage hides a previously computed result and recovers only from real D1", async ({ page }) => {
   await page.goto("/dotace/grant%3Ae2e%3Aopen");
-  await page.locator(".next-action").getByRole("link", { name: "Přidat k projektu" }).click();
+  await page.getByRole("link", { name: "Přejít k projektu a ověřit známé podmínky" }).click();
   await page.getByRole("button", { name: "Vytvořit projekt" }).click();
   const eligibility = page.getByRole("region", { name: "Způsobilost pro vybranou výzvu" });
   await expect(eligibility.getByText("Chybí údaj pro posouzení (UNKNOWN)")).toBeVisible();
@@ -3427,7 +3421,7 @@ test("provider homepage fallback never masquerades as evidence for a grant call"
     await expect(providerLink).toHaveCount(1);
     for (const region of [page.locator(".next-action"), page.locator(".sticky-action")]) {
       await expect(region.getByRole("note")).toContainText("Ověřte aktuální stav přímo u poskytovatele");
-      await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveClass(/button--secondary/);
+      await expect(region.getByRole("link", { name: "Přidat k projektu" })).toHaveCount(0);
       await expect(region.getByRole("link", { name: /Web poskytovatele/ })).toHaveCount(0);
     }
     for (const link of await providerLink.all()) {
@@ -3460,7 +3454,7 @@ test("detail does not present version capture as a source check when no source r
     .toContainText("Není doložena");
   await expect(page.getByText("Zdrojový odkaz zatím není v indexu dostupný")).toHaveCount(0);
 
-  await page.locator(".next-action").getByRole("link", { name: "Přidat k projektu" }).click();
+  await page.getByRole("link", { name: "Přejít k projektu a ověřit známé podmínky" }).click();
   await page.getByRole("button", { name: "Vytvořit projekt" }).click();
   await expect(page.getByRole("heading", { name: "Příprava žádosti · Dotáhne" })).toBeVisible();
   const owner = await page.evaluate(() => JSON.parse(sessionStorage.getItem("dotacni-majak:active-project") || "null") as {
@@ -3634,15 +3628,16 @@ test("tennis intent never surfaces the CLOSED historical NSA fixture as active",
     .fill("rekonstrukce tenisových kurtů");
   await page.getByRole("button", { name: "Najít možnosti" }).first().click();
 
-  await expect(page.getByText("Teď není vhodná otevřená výzva")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Maják může hledat dál." })).toBeVisible();
+  await expect(page.getByText("Bez shody v dostupném katalogu")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pro tento záměr jsme nenašli výzvu." })).toBeVisible();
   await expect(
     page.getByText("Regiony 2026 — investice pod 10 mil. Kč (historický E2E fixture)"),
   ).toHaveCount(0);
 
-  const watch = page.getByRole("link", { name: "Pohlídat tento záměr" });
-  await expect(watch).toBeVisible();
-  await expect(watch).toHaveAttribute("href", /\/projekty\?.*watch=1/);
+  const editIntent = page.getByRole("link", { name: "Změnit popis projektu" });
+  await expect(editIntent).toBeVisible();
+  await editIntent.click();
+  await expect(page.getByLabel("Co chcete uskutečnit?")).toHaveValue("rekonstrukce tenisových kurtů");
 });
 
 test("search API failure is fail-closed and retries the same intent against real D1", async ({ page }) => {
@@ -3752,7 +3747,7 @@ test("search retry keeps keyboard focus through delayed failures and real D1 rec
   expect(state.retries).toBe(2);
 });
 
-test("search retry hands focus to the watch action when real D1 has no results", async ({ page }) => {
+test("search retry hands focus to the edit action when real D1 has no results", async ({ page }) => {
   let recover = false;
   await page.route("**/api/search?*", async (route) => {
     if (recover) await route.continue();
@@ -3764,8 +3759,8 @@ test("search retry hands focus to the watch action when real D1 has no results",
   recover = true;
   await retry.focus();
   await retry.press("Enter");
-  await expect(page.getByRole("heading", { name: "Maják může hledat dál." })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Pohlídat tento záměr" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Pro tento záměr jsme nenašli výzvu." })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Změnit popis projektu" })).toBeFocused();
   await expect(page.locator(".grant-card")).toHaveCount(0);
 });
 
@@ -3798,8 +3793,9 @@ test("mobile search retry respects deliberate focus move during real D1 recovery
 
 test("no result → saved watch → published source → notification → detail; failure keeps last good", async ({ page }) => {
   await page.goto("/hledat?intent=rekonstrukce%20tenisov%C3%BDch%20kurt%C5%AF");
-  await expect(page.getByRole("heading", { name: "Maják může hledat dál." })).toBeVisible();
-  await page.getByRole("link", { name: "Pohlídat tento záměr" }).click();
+  await expect(page.getByRole("heading", { name: "Pro tento záměr jsme nenašli výzvu." })).toBeVisible();
+  // The watch workspace remains available through its direct project entry.
+  await page.goto("/projekty?intent=rekonstrukce%20tenisov%C3%BDch%20kurt%C5%AF&watch=1");
   await expect(page.getByLabel("Co chcete uskutečnit?")).toHaveValue("rekonstrukce tenisových kurtů");
   const created = page.waitForResponse((response) => response.url().endsWith("/api/projects") && response.request().method() === "POST");
   await page.getByRole("button", { name: "Vytvořit projekt" }).click();
@@ -3915,5 +3911,31 @@ test("canonical paused/closed/cancelled and pre-open detail never offer an activ
   const missing = await request.get("/api/grants/grant%3Ae2e%3Apage%3A22");
   expect((await missing.json()).status).toBe("OPEN");
   await page.goto("/dotace/grant%3Ae2e%3Apage%3A22");
-  await expect(page.locator(".sticky-action").getByRole("link", { name: "Přidat k projektu" })).toBeVisible();
+  await expect(page.locator(".sticky-action").getByRole("link", { name: "Ověřit výzvu v oficiálním zdroji ↗" })).toBeVisible();
+});
+
+test("grant detail distinguishes applicant source excerpts and geographic exclusions from eligibility", async ({ page, request }) => {
+  const grantPath = "/grants/grant%3Ae2e%3Aopen";
+  const response = await request.get("/api" + grantPath);
+  expect(response.ok()).toBe(true);
+  const grant = await response.json();
+  const url = "https://example.invalid/e2e/conditions";
+  await page.route("**/api/grants/**", (route) => route.fulfill({ json: {
+    ...grant,
+    applicantTypeEvidence: [{
+      id: "excerpt", text: "Fyzické osoby nejsou oprávněnými žadateli.", sourceUrl: url, verificationStatus: "VERIFIED",
+    }],
+    geographyRules: [{
+      id: "region", name: "Praha", mode: "EXCLUDE", appliesTo: "PROJECT_LOCATION",
+      includeDescendants: true, sourceUrl: url, verificationStatus: "VERIFIED",
+    }],
+  } }));
+  await page.goto("/dotace/grant%3Ae2e%3Aopen");
+  const overview = page.locator("section").filter({ has: page.getByRole("heading", { name: "Rychlý přehled" }) });
+  await expect(overview).toContainText("Fyzické osoby nejsou oprávněnými žadateli.");
+  await expect(overview).toContainText("Vyloučené území: Praha včetně podřízených území");
+  await expect(overview).toContainText("místo realizace");
+  await expect(overview.getByRole("link", { name: "Zdroj podmínky", exact: true })).toHaveAttribute("href", url);
+  await expect(overview.getByRole("link", { name: "Zdroj územní podmínky" })).toHaveAttribute("href", url);
+  await expect(page.getByText("Osobní způsobilost zde není posouzena")).toBeVisible();
 });

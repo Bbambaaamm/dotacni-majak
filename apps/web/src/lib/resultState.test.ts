@@ -6,9 +6,10 @@ import {
 } from "./resultState";
 
 describe("result state UX", () => {
-  it("no-results always offers project watch instead of a dead end", () => {
+  it("no-results offers another search and explains catalog limits", () => {
     const state = resultStateContent("NO_RESULTS");
-    expect(state.primaryLabel).toBe("Pohlídat tento záměr");
+    expect(state.primaryLabel).toBe("Změnit popis projektu");
+    expect(state.secondaryHref).toBe("/pokryti");
     expect(state.primaryHref).not.toBe("");
   });
 

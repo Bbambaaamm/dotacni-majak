@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { readCoverage } from "./coverage";
 import { readBoundedBody } from "./boundedBody";
 import { BODY_LIMIT_BYTES } from "./bodyPolicy";
 import {
@@ -146,7 +147,7 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
 
   try {
     if (
-      ["/health", "/ready", "/search"].includes(url.pathname)
+      ["/health", "/ready", "/search", "/coverage"].includes(url.pathname)
       && request.method !== "GET"
       && request.method !== "HEAD"
     ) {
@@ -174,6 +175,15 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
         return json({ status: "ready" });
       } catch {
         return json({ status: "not_ready", reason: "D1_UNAVAILABLE" }, { status: 503 });
+      }
+    }
+
+    if (url.pathname === "/coverage") {
+      try {
+        const body = await readCoverage(env.DB);
+        return request.method === "HEAD" ? new Response(null, { headers: json(null).headers }) : json(body);
+      } catch {
+        return json({ error: "COVERAGE_UNAVAILABLE" }, { status: 503 });
       }
     }
 

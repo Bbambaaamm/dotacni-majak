@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "connectors" / "eu-funding" / "src"))
 sys.path.insert(0, str(ROOT / "pipelines" / "ingestion" / "src"))
 
 from dotacni_majak_eu_funding.adapter import EuFundingTendersAdapter
+from dotacni_majak_ingestion.normalization import EuFundingGrantNormalizer
 from dotacni_majak_ingestion.snapshot import LocalRawSnapshotStore
 from dotacni_majak_source_sdk import AdapterContext, GuardedHttpClient
 
@@ -75,6 +76,10 @@ class EuFundingAdapterTest(unittest.IsolatedAsyncioTestCase):
     async def test_fetch_record_creates_raw_snapshot_and_discovers_call_pdf(self):
         payload = self.fixture_payload()
         first_only = {**payload, "results": [payload["results"][0]]}
+        # A top-level calendar deadline must remain discoverable on that day.
+        first_only["results"][0]["deadlineDate"] = "2026-09-23"
+        first_only["results"][0]["startDate"] = "2026-07-01T10:11:12.12345+02:00"
+
 
         async def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(
@@ -114,6 +119,10 @@ class EuFundingAdapterTest(unittest.IsolatedAsyncioTestCase):
             "ISF-2026-TF2-AG-CORRUPT",
         )
         self.assertTrue(result.record.snapshot_ids)
+        grant = EuFundingGrantNormalizer().normalize(item, result.record, ctx.now)
+        self.assertEqual(grant.submission_close_at, "2026-09-23")
+        self.assertEqual(grant.submission_open_at, "2026-07-01T10:11:12.12345+02:00")
+
         self.assertEqual(len(result.record.artifacts), 1)
         self.assertEqual(result.record.artifacts[0].role, "CALL_DOCUMENT")
         self.assertTrue(

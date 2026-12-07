@@ -107,7 +107,10 @@ def _normalized_status(
 
 def _years(ctx: AdapterContext) -> list[str]:
     local_year = ctx.now.astimezone(_LOCAL_TZ).year
-    return [str(local_year + 1), str(local_year)]
+    # The official portal is annual. The current cycle plus the prior year keep
+    # legitimate historical records (e.g. 2025) and the next open cycle visible.
+    # The normalizer/publish preserves historical rows; they are never deleted.
+    return [str(local_year - 1), str(local_year), str(local_year + 1)]
 
 
 def _envelope_data(payload: Any, *, endpoint: str) -> Any:

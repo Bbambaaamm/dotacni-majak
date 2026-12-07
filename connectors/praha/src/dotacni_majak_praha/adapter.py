@@ -368,7 +368,14 @@ class PrahaAdapter(SourceAdapter):
 
         soup = BeautifulSoup(response.text, "html.parser")
         heading = soup.find(["h1", "h2", "h3"])
-        title = _clean(heading.get_text(" ", strip=True)) if heading else (item.title_hint or item.external_id)
+        page_title = _clean(heading.get_text(" ", strip=True)) if heading else ""
+        title = _clean(item.title_hint or page_title or item.external_id)
+        title = re.sub(
+            r"^Detail\s+vyv[eē]sh[eē]n[ií]\s*[-–—]\s*",
+            "",
+            title,
+            flags=re.IGNORECASE,
+        ).strip()
         body = _clean(soup.get_text(" ", strip=True))
         opens, closes = _explicit_application_window(body)
         notice = _notice_number(body) or item.metadata.get("notice_number")

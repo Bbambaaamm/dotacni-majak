@@ -361,6 +361,18 @@
       "name": "Bezpečnost",
       "domain": "SECURITY",
       "active": true
+    },
+    {
+      "code": "CYCLING_INFRASTRUCTURE",
+      "name": "Infrastruktura pro cyklistickou dopravu",
+      "domain": "TRANSPORT",
+      "active": true
+    },
+    {
+      "code": "PRODUCTION",
+      "name": "Výroba",
+      "domain": "ACTIVITY",
+      "active": true
     }
   ]
 }

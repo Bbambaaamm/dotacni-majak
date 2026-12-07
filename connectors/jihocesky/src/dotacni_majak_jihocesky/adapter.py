@@ -344,6 +344,22 @@ class JihoceskyAdapter(SourceAdapter):
             for value in item.metadata.get("artifacts", [])
         ]
 
+        # The discovery index snapshot is shared by every item on the page.  The
+        # record is addressed by its deep link, so materialise the same official
+        # bytes under that URL.  The content hash stays identical; only RAW
+        # provenance is URL-specific.
+        root_snapshot = ctx.snapshots.load_by_snapshot_id(snapshot_id)
+        record_snapshot_id = self._snapshot(
+            ctx,
+            source_url=str(item.detail_url),
+            content=ctx.snapshots.get_bytes(root_snapshot),
+            mime_type=root_snapshot.mime_type,
+            headers={
+                "etag": root_snapshot.etag or "",
+                "last-modified": root_snapshot.last_modified or "",
+            },
+        )
+
         return RecordFetchResult(
             state=FetchState.MODIFIED,
             record=NativeRecord(
@@ -364,7 +380,7 @@ class JihoceskyAdapter(SourceAdapter):
                     "discoveryMethod": item.metadata.get("discovery_method"),
                 },
                 artifacts=artifacts,
-                snapshot_ids=[snapshot_id],
+                snapshot_ids=[record_snapshot_id],
             ),
             http_status=200,
         )

@@ -24,6 +24,7 @@ class GrantCollectionResult:
     failures: tuple[str, ...]
     discovered: int
     pages: int
+    discovery_total: int | None = None
 
 
 async def collect_searchable_grants(
@@ -52,11 +53,15 @@ async def collect_searchable_grants(
     allowed_post_paths = getattr(descriptor, "allowed_post_paths", None)
     if allowed_post_paths:
         client_kwargs["allowed_post_paths"] = set(allowed_post_paths)
+    ca_bundle = getattr(descriptor, "ca_bundle", None)
+    if ca_bundle:
+        client_kwargs["ca_bundle"] = ca_bundle
 
     grants: list[SearchableGrant] = []
     failures: list[str] = []
     seen_external_ids: set[str] = set()
     discovered = 0
+    discovery_total: int | None = None
     pages = 0
     checkpoint: SourceCheckpoint | None = None
 
@@ -79,6 +84,12 @@ async def collect_searchable_grants(
         while True:
             page = await adapter.discover(ctx, checkpoint)
             pages += 1
+            if page.total_hint is not None:
+                discovery_total = (
+                    page.total_hint
+                    if discovery_total is None
+                    else max(discovery_total, page.total_hint)
+                )
             if not page.items and pages == 1:
                 raise RuntimeError(
                     f"{descriptor.code} discovery returned zero records; refusing empty publish"
@@ -131,4 +142,5 @@ async def collect_searchable_grants(
         failures=tuple(failures),
         discovered=discovered,
         pages=pages,
+        discovery_total=discovery_total,
     )
