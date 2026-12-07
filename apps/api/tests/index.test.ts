@@ -117,7 +117,8 @@ describe("api worker", () => {
                 submission_close_at: "2026-12-31T23:59:59Z",
                 provider_name: "Testovací poskytovatel",
                 official_detail_url: "https://example.test/grant",
-                rank: -2.5,
+                sort_val: -2.5,
+                match_priority: 0,
               },
             ],
           };
@@ -130,11 +131,25 @@ describe("api worker", () => {
       intent: string;
       results: Array<{ title: string; matchKind: string }>;
       expandedTerms: string[];
+      page: {
+        limit: number;
+        hasMore: boolean;
+        hasPrevious: boolean;
+        cursorBefore: string | null;
+        cursorAfter: string | null;
+      };
     };
     expect(body.intent).toBe("koupaliště");
     expect(body.results[0]?.title).toBe("Modernizace sportovní infrastruktury");
     expect(body.results[0]?.matchKind).toBe("DIRECT");
     expect(body.expandedTerms).toContain("Sportovní infrastruktura");
+    expect(body.page).toMatchObject({
+      limit: 20,
+      hasMore: false,
+      hasPrevious: false,
+    });
+    expect(typeof body.page.cursorAfter).toBe("string");
+    expect(body.page.cursorBefore).toBeTruthy();
   });
 
   it("returns current dynamic grant detail from D1", async () => {

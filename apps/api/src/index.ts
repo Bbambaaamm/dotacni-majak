@@ -20,7 +20,16 @@ import {
   projectWatchPath,
   setProjectWatchEnabled,
 } from "./watchAccess";
-import { SearchInputError, searchGrants } from "./search";
+import { SearchInputError, normalizeSearchIntent, searchGrants } from "./search";
+import {
+  SEARCH_PAGINATION_DEFAULTS,
+  SEARCH_SORT_FIELDS,
+  DEFAULT_SEARCH_SORT,
+  SEARCH_FILTER_FIELDS,
+} from "./search";
+import { parsePaginationInput } from "./pagination";
+import { parseSortParam } from "./sort";
+import { parseFilters } from "./filter";
 
 function json(body: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
@@ -84,15 +93,26 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
     if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/search") {
       try {
-        const limitRaw = url.searchParams.get("limit");
-        const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 20;
-        const result = await searchGrants(
-          env.DB,
-          url.searchParams.get("intent"),
-          Number.isFinite(limit) ? limit : 20,
+        const intent = normalizeSearchIntent(url.searchParams.get("intent"));
+        const pagination = parsePaginationInput(url, SEARCH_PAGINATION_DEFAULTS);
+        const sortSpecs = parseSortParam(
+          url.searchParams.get("sort"),
+          SEARCH_SORT_FIELDS,
+          DEFAULT_SEARCH_SORT,
         );
+        const filters = parseFilters(url, SEARCH_FILTER_FIELDS);
+        const result = await searchGrants(env.DB, intent, {
+          limit: pagination.limit,
+          after: pagination.after,
+          before: pagination.before,
+          sortSpecs,
+          filters,
+        });
         return json(result, { status: 200 });
       } catch (error) {
+        if (error instanceof ApiInputError) {
+          return json({ error: error.code }, { status: error.status });
+        }
         if (error instanceof SearchInputError) {
           return json({ error: error.code }, { status: error.status });
         }
