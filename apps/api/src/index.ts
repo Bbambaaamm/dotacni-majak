@@ -21,6 +21,7 @@ import {
   setProjectWatchEnabled,
 } from "./watchAccess";
 import { SearchInputError, searchGrants } from "./search";
+import { withSecurityHeaders } from "./securityHeaders";
 
 function json(body: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers);
@@ -249,8 +250,16 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   }
 }
 
+export async function handleSecureRequest(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const response = await handleRequest(request, env);
+  return withSecurityHeaders(response, env);
+}
+
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
-    return handleRequest(request, env);
+    return handleSecureRequest(request, env);
   },
 };

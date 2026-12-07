@@ -1,0 +1,28 @@
+# Cloudflare Pages _headers for Dotační maják web app
+# https://developers.cloudflare.com/pages/configuration/edge-config/_headers/
+#
+# Security headers are applied to all responses served by the web app.
+# The API Worker (apps/api) applies its own stricter security headers
+# (see apps/api/src/securityHeaders.ts).
+
+# Default security headers for all paths
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; upgrade-insecure-requests
+
+# PWA manifest — correct content type
+/manifest.webmanifest
+  Content-Type: application/manifest+json
+
+# Service worker — must be served as JS, no caching at edge for fresh updates
+/sw.js
+  Content-Type: application/javascript
+  Cache-Control: no-cache
+
+# Static assets — long cache with immutable content hashing
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
