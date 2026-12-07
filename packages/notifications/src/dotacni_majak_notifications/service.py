@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 from dotacni_majak_changes import ChangeEvent, ChangeSeverity, ChangeType
 from dotacni_majak_watches import WatchMatch, WatchMatchStatus
@@ -194,6 +196,34 @@ class InMemoryNotificationRepository:
         ]
         return tuple(sorted(items, key=lambda item: (item.created_at, item.id)))
 
+    def sent_reminder_offsets(
+        self,
+        watch_id: str,
+        grant_call_version_id: str,
+    ) -> set[int]:
+        """Return the set of deadline-reminder offsets (days) already delivered.
+
+        Scans stored DEADLINE_REMINDER notifications for *watch_id* +
+        *grant_call_version_id* that reached SENT or READ status and
+        extracts the offset encoded in their ``dedupe_key``.
+
+        Only delivered notifications count — PENDING/FAILED do not.
+        """
+        offsets: set[int] = set()
+        for notification in self._items.values():
+            if notification.notification_type is not NotificationType.DEADLINE_REMINDER:
+                continue
+            if notification.watch_id != watch_id:
+                continue
+            if notification.grant_call_version_id != grant_call_version_id:
+                continue
+            if notification.status not in (NotificationStatus.SENT, NotificationStatus.READ):
+                continue
+            offset = _parse_dedupe_offset(notification.dedupe_key)
+            if offset is not None:
+                offsets.add(offset)
+        return offsets
+
 
 class NotificationComposer:
     def for_watch_match(
@@ -335,6 +365,229 @@ class DeadlineReminderPlanner:
         return ()
 
 
+class WatchDeadline:
+    """A single deadline that may trigger a reminder for a watch.
+
+    This is a *view* over watches + grant_call_versions + grant_deadlines
+    that the scheduler consumes.  Only deadlines that are **eligible** for
+    reminders are represented here — closed/cancelled grant calls, disabled
+    watches, and non-positive notification-candidate matches are filtered
+    out by the repository.
+    """
+
+    __slots__ = (
+        "user_id",
+        "watch_id",
+        "grant_call_version_id",
+        "deadline_at",
+        "deadline_timezone",
+        "web_push_opt_in",
+    )
+
+    def __init__(
+        self,
+        *,
+        user_id: str,
+        watch_id: str,
+        grant_call_version_id: str,
+        deadline_at: datetime,
+        deadline_timezone: str | None = None,
+        web_push_opt_in: bool = False,
+    ) -> None:
+        if not user_id:
+            raise ValueError("user_id must not be empty")
+        if not watch_id:
+            raise ValueError("watch_id must not be empty")
+        if not grant_call_version_id:
+            raise ValueError("grant_call_version_id must not be empty")
+        if deadline_at.tzinfo is None:
+            raise ValueError("deadline_at must be timezone-aware")
+        self.user_id = user_id
+        self.watch_id = watch_id
+        self.grant_call_version_id = grant_call_version_id
+        self.deadline_at = deadline_at.astimezone(timezone.utc)
+        self.deadline_timezone = deadline_timezone
+        self.web_push_opt_in = web_push_opt_in
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, WatchDeadline):
+            return NotImplemented
+        return (
+            self.user_id == other.user_id
+            and self.watch_id == other.watch_id
+            and self.grant_call_version_id == other.grant_call_version_id
+            and self.deadline_at == other.deadline_at
+            and self.deadline_timezone == other.deadline_timezone
+            and self.web_push_opt_in == other.web_push_opt_in
+        )
+
+    def __hash__(self) -> int:
+        return hash((self.watch_id, self.grant_call_version_id, self.deadline_at))
+
+    def __repr__(self) -> str:
+        return (
+            f"WatchDeadline(user_id={self.user_id!r}, "
+            f"watch_id={self.watch_id!r}, "
+            f"grant_call_version_id={self.grant_call_version_id!r}, "
+            f"deadline_at={self.deadline_at!r}, "
+            f"deadline_timezone={self.deadline_timezone!r}, "
+            f"web_push_opt_in={self.web_push_opt_in!r})"
+        )
+
+
+class WatchDeadlineRepository(Protocol):
+    """Read-only repository of active watch deadlines eligible for reminders.
+
+    Implementations must filter to:
+    - **enabled** watches (``enabled = 1``)
+    - **OPEN** grant call current_status (``grant_calls.current_status = 'OPEN'``)
+    - ``APPLICATION_CLOSE`` deadline type
+    - **positive notification candidates** (MATCHED / NEEDS_INFORMATION)
+    - deadlines whose ``ends_at`` is in the future relative to ``at``
+
+    Returns :class:`WatchDeadline` views; the repository performs the
+    filtering so the scheduler never considers stale or ineligible deadlines.
+    """
+
+    def active_deadlines(self, *, at: datetime) -> tuple[WatchDeadline, ...]:
+        """Return all deadlines eligible for reminder scheduling at *at*."""
+        ...
+
+
+class InMemoryWatchDeadlineRepository:
+    """In-memory implementation of :class:`WatchDeadlineRepository`.
+
+    Used in unit tests and as a reference implementation.  A production
+    implementation would back this with a SQL query joining
+    ``watches``, ``watch_matches``, ``grant_call_versions``, and
+    ``grant_deadlines``.
+    """
+
+    def __init__(self) -> None:
+        self._deadlines: list[WatchDeadline] = []
+
+    def add(self, deadline: WatchDeadline) -> None:
+        """Register a deadline view (test helper)."""
+        self._deadlines.append(deadline)
+
+    @property
+    def deadlines(self) -> tuple[WatchDeadline, ...]:
+        return tuple(self._deadlines)
+
+    def active_deadlines(self, *, at: datetime) -> tuple[WatchDeadline, ...]:
+        at_utc = _utc(at)
+        return tuple(
+            d for d in self._deadlines if d.deadline_at > at_utc
+        )
+
+
+class DeadlineReminderScheduler:
+    """Generates and dispatches deadline reminder notifications.
+
+    Orchestrates :class:`DeadlineReminderPlanner` +
+    :class:`NotificationComposer` + :class:`NotificationOutboxConsumer`
+    to produce exactly one notification per ``(watch, version, offset)``
+    triple.
+
+    Safety properties
+    -----------------
+    - **Past deadlines** are filtered by the repository and the planner
+      returns ``()`` for ``days < 0``.
+    - **Already-sent offsets** are excluded via
+      :meth:`InMemoryNotificationRepository.sent_reminder_offsets`.
+    - **Outbox consumer dedupe** is the at-least-once safety net: it
+      refuses to create a duplicate ``dedupe_key``.
+    - **Changed version** → new ``grant_call_version_id`` → fresh
+      offset set, so a moved deadline naturally produces new reminders.
+    - **Closed/cancelled grant** → never returned by
+      :meth:`WatchDeadlineRepository.active_deadlines`.
+    """
+
+    def __init__(
+        self,
+        *,
+        watch_repo: WatchDeadlineRepository,
+        notification_repo: InMemoryNotificationRepository,
+        composer: NotificationComposer | None = None,
+        planner: DeadlineReminderPlanner | None = None,
+        consumer: NotificationOutboxConsumer | None = None,
+        dispatch_inbox: bool = True,
+    ) -> None:
+        self.watch_repo = watch_repo
+        self.notification_repo = notification_repo
+        self.composer = composer or NotificationComposer()
+        self.planner = planner or DeadlineReminderPlanner()
+        self.consumer = consumer or NotificationOutboxConsumer(notification_repo)
+        self._dispatch_inbox = dispatch_inbox
+
+    def schedule_due_reminders(
+        self, *, now: datetime
+    ) -> tuple[Notification, ...]:
+        """Generate and dispatch all due deadline reminders at *now*.
+
+        Returns the tuple of newly created (or already-existing, via dedupe)
+        :class:`Notification` objects.
+        """
+        now_utc = _utc(now)
+        deadlines = self.watch_repo.active_deadlines(at=now_utc)
+        created: list[Notification] = []
+        for deadline in deadlines:
+            created.extend(self._schedule_for_deadline(deadline, now_utc))
+        if self._dispatch_inbox:
+            created = self._mark_inbox_sent(created)
+        return tuple(created)
+
+    def _schedule_for_deadline(
+        self, deadline: WatchDeadline, now: datetime
+    ) -> list[Notification]:
+        tz = _resolve_timezone(deadline.deadline_timezone)
+        local_today = now.astimezone(tz).date()
+        deadline_date = deadline.deadline_at.astimezone(tz).date()
+
+        already_sent = self.notification_repo.sent_reminder_offsets(
+            watch_id=deadline.watch_id,
+            grant_call_version_id=deadline.grant_call_version_id,
+        )
+
+        due_offsets = self.planner.due(
+            deadline=deadline_date,
+            today=local_today,
+            already_sent_offsets=already_sent,
+        )
+
+        created: list[Notification] = []
+        for offset in due_offsets:
+            request = self.composer.deadline_reminder(
+                user_id=deadline.user_id,
+                watch_id=deadline.watch_id,
+                grant_call_version_id=deadline.grant_call_version_id,
+                days_remaining=offset,
+                web_push_opt_in=deadline.web_push_opt_in,
+            )
+            notifications = self.consumer.consume(request, now=now)
+            created.extend(notifications)
+        return created
+
+    def _mark_inbox_sent(
+        self, notifications: list[Notification]
+    ) -> list[Notification]:
+        """Mark IN_APP notifications as SENT (in-app delivery is instant).
+
+        Returns the list with the updated notification objects so callers
+        observe the final post-dispatch state.
+        """
+        updated: list[Notification] = []
+        for notification in notifications:
+            if notification.channel is NotificationChannel.IN_APP:
+                if notification.status is NotificationStatus.PENDING:
+                    updated.append(self.notification_repo.mark_sent(notification.id))
+                else:
+                    updated.append(notification)
+            else:
+                updated.append(notification)
+        return updated
+
+
 class NotificationOutboxConsumer:
     """Creates idempotent channel rows from a logical notification request."""
 
@@ -446,3 +699,42 @@ def _utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         raise ValueError("notification timestamps must be timezone-aware")
     return value.astimezone(timezone.utc)
+
+
+# ---------------------------------------------------------------------------
+# Deadline reminder helpers
+# ---------------------------------------------------------------------------
+
+_DEADLINE_OFFSET_RE = re.compile(r":(\d+)d:channel:")
+
+
+def _resolve_timezone(tz_name: str | None) -> ZoneInfo:
+    """Resolve an IANA timezone name to a :class:`ZoneInfo`.
+
+    Falls back to UTC when *tz_name* is ``None`` or not a valid IANA
+    zone name (never raises — the scheduler must fail safe).
+    """
+    if tz_name:
+        try:
+            return ZoneInfo(tz_name)
+        except (KeyError, ValueError):
+            pass
+    return ZoneInfo("UTC")
+
+
+def _parse_dedupe_offset(dedupe_key: str) -> int | None:
+    """Extract the days-remaining offset from a deadline reminder dedupe key.
+
+    The dedupe key for an in-app deadline reminder looks like::
+
+        deadline:{watch_id}:{version_id}:{N}d:channel:IN_APP
+
+    Returns *N* as an int, or ``None`` if the key doesn't match.
+    """
+    match = _DEADLINE_OFFSET_RE.search(dedupe_key)
+    if match:
+        try:
+            return int(match.group(1))
+        except ValueError:
+            return None
+    return None
