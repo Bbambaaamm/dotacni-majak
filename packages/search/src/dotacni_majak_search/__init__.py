@@ -34,6 +34,20 @@ from .semantic import (
     VectorBudgetManager,
     VectorBudgetUsage,
 )
+from .search_api import (
+    SearchQuery,
+    SearchFilters,
+    SearchHit,
+    SearchResult,
+    SearchFiltersEncoding,
+    SearchExecutor,
+    search,
+    ApplicantsFilter,
+    GeographiesFilter,
+    FinanceFilter,
+    DeadlineFilter,
+    StatusFilter,
+)
 
 __all__ = [
     "OntologyIndex",
