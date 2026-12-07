@@ -1,0 +1,22 @@
+# Lokální proměnné pro API Worker (Wrangler konvence)
+# Tento soubor NIKDY nesmí být v revizi — je v .gitignore.
+#
+# Kopie pro nový přispěvatel:
+#   cp .dev.vars.example .dev.vars
+# a doplňte hodnoty. Vše běží lokálně přes `--local`.
+
+# Stav aplikace (local / staging / production)
+ENVIRONMENT=local
+
+# Identifikátor release (auditovatelný); lokálně 'local'.
+RELEASE_SHA=local
+
+# ------------------------------------------------------------------
+# Příklad budoucího Cloudflare secretu (DO NOT use real values here):
+#
+#   MojeTvZone12345678901234567890
+#
+# Skutečné hodnoty se nastaví přes:
+#   npx wrangler secret put <NÁZEV>
+# nebo v GitHub Actions secrets (pro CI). Nikdy přes git.
+# ------------------------------------------------------------------

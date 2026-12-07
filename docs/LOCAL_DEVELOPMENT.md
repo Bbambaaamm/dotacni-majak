@@ -111,6 +111,21 @@ Každý zdroj má izolovaný refresh. Selhání jednoho neovlivní ostatní. Pos
 - **demoState**: QA stavy jsou povoleny jen explicitním `demoState` parametrem.
 - **a11y**: E2E testy zahrnují a11y smoke (`npm run web:a11y`). Viz `docs/ACCESSIBILITY.md`.
 
+## Lokální proměnné (.dev.vars)
+
+API Worker pro lokální vývoj čte proměnné z `.dev.vars` (Wrangler konvence). Tento soubor **nesmí být v revizi** — je v `.gitignore`.
+
+- Šablona: `apps/api/.dev.vars.example` — pro nový přispěvatel: `cp apps/api/.dev.vars.example apps/api/.dev.vars` a doplňte hodnoty.
+- `.dev.vars` je v `.gitignore` (patterny `.dev.vars`, `.env`, `.env.*`; `.env.example` je povoleno jako commitnutelná šablona).
+- Do `.dev.vars` se nespravují produkční secrety — lokální vývoj běží čistě přes `--local` a veřejná oficiální data.
+- Pokud `.dev.vars` chybí nebo je prázdný, Wrangler spustí Worker s placeholder proměnnými (ENVIRONMENT=local, RELEASE_SHA=local) — vývoj běží, ale bez eventuálně potřebných lokálních konfigurací.
+
+Config integrity ověříte manuálně:
+```bash
+python3 scripts/check_no_tracked_secrets.py
+```
+Skript ověří, že žádný lokální secret soubor není v revizi a že `.gitignore` pokrývá `.dev.vars` / `.env*`. Exit != 0 znamená porušení (fail-closed).
+
 ## Shrnutí příkazů
 
 | Co | Příkaz |

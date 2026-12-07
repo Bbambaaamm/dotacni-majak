@@ -59,3 +59,14 @@ Pozor: rollback Workeru **nevrací stav D1/R2/Vectorize**. Každá DB migration 
 ## Credentials
 
 Minimální práva se mají omezit pouze na konkrétní Worker/resources. Secrets se přidávají pomocí Cloudflare secret managementu a nikdy přes git.
+
+## Secrets & rotace
+
+- **Lokalizace secrets**: Cloudflare Workers secrets (`wrangler secret put`) a GitHub repository secrets (pro CI). Žádné secret se nesmí commitovat do repozitáře.
+- **Git guard (fail-closed)**: `scripts/check_no_tracked_secrets.py` v CI ověřuje, že žádný `.dev.vars` / `.env*` soubor není v revizi a že `.gitignore` pokrývá lokální secret soubory. Gate je fail-closed — při porušení exit != 0 (CI selže).
+- **Konzervativní sken**: skript skenuje commitované textové soubory na běžné sekretní formáty (dlouhé tokeny v quotovaných hodnotách) a flaguje možné úniky pro revizi — bez výpisu hodnoty. Scan je výchozí povolen; `--no-scan` ho vypne (deterministická gate zůstane aktivní).
+- **Lokální dev**: šablona `apps/api/.dev.vars.example` dokumentuje proměnné pro lokální vývoj. `.dev.vars` musí být v `.gitignore` a nikdy v revizi.
+- **Rotace**: při kompromitaci/rotaci — Cloudflare secret přes `wrangler secret put` (přepsání), GitHub secret v repository settings. Staré secret v Workeru přestane fungovat až po deploy s novým; Worker rollback neví o secrets (rollback je safe, ale nevrací D1/R2/Vectorize).
+- **Fail-closed na konfiguraci**: pokud Worker nelze spustit s konfigurací (chybějící povinná binding / nesprávné ENVIRONMENT), servis vrátí 503 a nezpracuje žádný požadavek. Implementace v `apps/api/src/` (další slice).
+- **Log redaction**: žádný secret/PII se nedeje do logů; Worker vrací generické chybové kódy. Redaction helper v `apps/api/src/env.ts` (další slice).
+- **Pokud se secret dostane do revize**: odebrat z git (`git rm --cached <soubor>`), přidat do `.gitignore`, rotovat expirující secret, zachovat audit bez raw hodnoty, incident review podle sekce 11.

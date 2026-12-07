@@ -140,6 +140,8 @@ Při překročení budget threshold:
 - po fixu přidat regression test,
 - provést incident review.
 
+Preventivní kontrola integrity konfigurace/secrets: CI gate `python3 scripts/check_no_tracked_secrets.py` (fail-closed, exit != 0 při porušení) ověřuje, že žádný `.dev.vars` / `.env*` soubor není v revizi a že `.gitignore` pokrývá lokální secret soubory; šablona `.dev.vars.example` (v `apps/api/`) dokumentuje lokální proměnné; lokální `.dev.vars` je v `.gitignore` a nikdy v revizi. Pokud se secret dostane do revize: `git rm --cached <soubor>`, přidat do `.gitignore`, rotovat expirující secret a zachovat audit bez raw hodnoty. Detailní postup a fail-closed definice viz `docs/DEPLOYMENT_CLOUDFLARE.md` (sekce Credentials a Secrets & rotace).
+
 ## 12. Release rollback checklist
 
 - [ ] určit poslední známou dobrou Worker verzi
