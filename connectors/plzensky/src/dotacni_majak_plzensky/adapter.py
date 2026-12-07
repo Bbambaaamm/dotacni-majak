@@ -131,15 +131,36 @@ def _table_value(soup: BeautifulSoup, labels: tuple[str, ...]) -> str | None:
     return None
 
 
+def _is_label_only_paragraph(node: Tag) -> bool:
+    if node.name != "p":
+        return False
+    strong = node.find(["strong", "b"], recursive=False)
+    if strong is None:
+        return False
+    return _normalize(_clean(node.get_text(" ", strip=True))) == _normalize(
+        _clean(strong.get_text(" ", strip=True))
+    )
+
+
 def _section_text(soup: BeautifulSoup, heading_names: tuple[str, ...]) -> str | None:
     wanted = {_normalize(name) for name in heading_names}
-    for node in soup.find_all(["h1", "h2", "h3", "h4", "strong"]):
+    for node in soup.find_all(["h1", "h2", "h3", "h4", "strong", "b"]):
         label = _normalize(_clean(node.get_text(" ", strip=True)))
         if label not in wanted:
             continue
+        start = node
+        if node.name in {"strong", "b"} and node.parent is not None and node.parent.name == "p":
+            # Live pages use <p><strong>Label</strong></p><p>content</p>; the
+            # strong's own siblings stop at the closing </p>, so read from the
+            # paragraph when the paragraph is only the label.
+            parent_text = _normalize(_clean(node.parent.get_text(" ", strip=True)))
+            if parent_text == label:
+                start = node.parent
         chunks: list[str] = []
-        for sibling in node.next_siblings:
+        for sibling in start.next_siblings:
             if isinstance(sibling, Tag) and sibling.name in {"h1", "h2", "h3", "h4"}:
+                break
+            if isinstance(sibling, Tag) and _is_label_only_paragraph(sibling):
                 break
             if isinstance(sibling, Tag):
                 text = _clean(sibling.get_text(" ", strip=True))
@@ -352,9 +373,18 @@ class PlzenskyAdapter(SourceAdapter):
         )
 
         soup = BeautifulSoup(response.text, "html.parser")
-        heading = soup.find(["h1", "h2", "h3"])
-        page_title = _clean(heading.get_text(" ", strip=True)) if heading else ""
-        title = item.title_hint or page_title or item.external_id
+        title = item.title_hint
+        title_tag = soup.find("title")
+        if title_tag:
+            page_title = _clean(title_tag.get_text(" ", strip=True))
+            marker = "Dotační titul |"
+            if marker in page_title:
+                title = page_title.split(marker, 1)[1].strip() or item.title_hint
+            elif not title:
+                title = page_title
+        if not title:
+            heading = soup.find(["h1", "h2", "h3"])
+            title = _clean(heading.get_text(" ", strip=True)) if heading else item.external_id
 
         published = _parse_local_datetime(_table_value(soup, ("Zveřejnění",)))
         opens = (
