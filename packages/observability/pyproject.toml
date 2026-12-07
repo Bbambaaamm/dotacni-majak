@@ -1,0 +1,19 @@
+[project]
+name = "dotacni-majak-observability"
+version = "0.1.0"
+description = "Operational metrics dashboard: aggregated health, errors, latency, budgets and privacy-safe metrics for Dotační maják"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+collectors = [
+  "dotacni-majak-budget>=0.1.0",
+  "dotacni-majak-notifications>=0.1.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
