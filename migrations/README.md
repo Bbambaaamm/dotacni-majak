@@ -31,8 +31,9 @@ Migration `0023_geography_applicant_rules.sql` adds:
 - explicit value type + provenance/verification fields on dynamic applicant attributes.
 
 The legacy `applicant_profiles.applicant_type` enum remains in canonical v1 for
-runtime compatibility. `applicant_type_id` is additive and nullable until seed
-data/mapping (#227) is available.
+runtime compatibility. `applicant_type_id` is additive and is now populated
+with the versioned reference seed data shipped in migration
+`0028_seed_reference_data.sql` (#227). See `docs/REFERENCE_SEED_DATA.md`.
 
 Dynamic attribute migration preserves existing rows. Invalid legacy JSON is
 quoted rather than discarded; such values remain reviewable instead of causing
