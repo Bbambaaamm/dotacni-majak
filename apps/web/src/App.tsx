@@ -6,21 +6,13 @@ import { CoveragePage } from "./pages/CoveragePage";
 import { ExportSummaryPage } from "./pages/ExportSummaryPage";
 import { GrantDetailPage } from "./pages/GrantDetailPage";
 import { HomePage } from "./pages/HomePage";
+import { HowItWorksPage } from "./pages/HowItWorksPage";
+import { EligibilityReevaluationPage } from "./pages/EligibilityReevaluationPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SharedProjectPage } from "./pages/SharedProjectPage";
 import { SuggestSourcePage } from "./pages/SuggestSourcePage";
 import { resolveRoute } from "./lib/routes";
-
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <section className="foundation-card">
-      <StatusBadge kind="unknown" />
-      <h1>{title}</h1>
-      <p>Tato část je připravená pro navazující implementační issue.</p>
-    </section>
-  );
-}
 
 function NotFound() {
   return (
@@ -69,7 +61,10 @@ export function App() {
       content = <SharedProjectPage />;
       break;
     case "how-it-works":
-      content = <PlaceholderPage title="Jak to funguje" />;
+      content = <HowItWorksPage />;
+      break;
+    case "eligibility-reevaluation":
+      content = <EligibilityReevaluationPage />;
       break;
     default:
       content = <NotFound />;

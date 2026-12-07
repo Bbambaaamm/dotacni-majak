@@ -5,6 +5,8 @@ const routes = [
   ["/", "homepage"],
   ["/hledat", "výsledky hledání"],
   ["/dotace/regiony-2026", "detail výzvy"],
+  ["/jak-to-funguje", "jak to funguje"],
+  ["/eligibility-reevaluation", "demo ověření způsobilosti"],
 ] as const;
 
 for (const [path, label] of routes) {

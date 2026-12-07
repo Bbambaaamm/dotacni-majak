@@ -6,6 +6,7 @@ export type RouteId =
   | "grant-detail"
   | "compare"
   | "how-it-works"
+  | "eligibility-reevaluation"
   | "coverage"
   | "suggest-source"
   | "changelog"
@@ -28,6 +29,7 @@ export const routes: readonly AppRoute[] = [
 
 export const utilityRoutes: readonly AppRoute[] = [
   { id: "how-it-works", path: "/jak-to-funguje", label: "Jak to funguje" },
+  { id: "eligibility-reevaluation", path: "/eligibility-reevaluation", label: "Overení způsobilosti" },
   { id: "coverage", path: "/pokryti", label: "Pokrytí Majáku" },
   { id: "suggest-source", path: "/navrhnout-zdroj", label: "Navrhnout zdroj" },
   { id: "changelog", path: "/changelog", label: "Changelog" },

@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: "core-flow.spec.ts",
+  testMatch: "core-flow.spec.ts|eligibility-reevaluation.spec.ts",
   fullyParallel: false,
   retries: 0,
   use: {
