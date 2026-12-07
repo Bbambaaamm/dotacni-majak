@@ -167,6 +167,18 @@ from .staging import (
     StagingState,
     StagingValidationStatus,
 )
+from .status_reconciliation import (
+    AuthorityLevel,
+    SourceStatusMap,
+    SOURCE_STATUS_MAPS,
+    StatusConfidence,
+    StatusFallbackPolicy,
+    StatusReconciliationResult,
+    StatusSignal,
+    UNKNOWN_STATUS,
+    canonical_status,
+    reconcile_status,
+)
 from .state import IngestionState, PresenceState
 
 __all__ = [
@@ -227,5 +239,8 @@ __all__ = [
     "ProgrammeRecord", "SqliteProgrammeRepository",
     "GrantCallRecord", "SqliteGrantCallRepository",
     "GrantCallVersionRecord", "SqliteGrantCallVersionRepository",
+    "StatusConfidence", "StatusFallbackPolicy", "StatusReconciliationResult",
+    "StatusSignal", "UNKNOWN_STATUS", "SourceStatusMap", "SOURCE_STATUS_MAPS",
+    "AuthorityLevel", "reconcile_status",
     "RepositoryError",
 ]
